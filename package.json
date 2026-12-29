@@ -7,9 +7,9 @@
     "backend"
   ],
   "scripts": {
-    "dev": "./backend/node_modules/.bin/tsx server.ts",
+    "dev": "tsx server.ts",
     "build": "npm run build --workspace=hostel-management-frontend && npm run build --workspace=hostel-management-backend",
-    "start": "NODE_ENV=production ./backend/node_modules/.bin/tsx server.ts",
+    "start": "node -e \"const { spawnSync } = require('child_process'); const r = spawnSync('tsx', ['server.ts'], { stdio: 'inherit', shell: true, env: { ...process.env, NODE_ENV: 'production' } }); process.exit(r.status ?? 1);\"",
     "lint": "npm run lint --workspace=hostel-management-frontend",
     "seed": "npm run seed --workspace=hostel-management-backend",
     "test": "npm run test --workspace=hostel-management-backend"

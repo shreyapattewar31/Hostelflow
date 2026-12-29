@@ -1,0 +1,573 @@
+import 'package:material_ui/material_ui.dart';
+import '../core/api_client.dart';
+import '../core/models.dart';
+
+class StaffHome extends StatefulWidget {
+  final SessionData session;
+  final VoidCallback onSignOut;
+
+  const StaffHome({super.key, required this.session, required this.onSignOut});
+
+  @override
+  State<StaffHome> createState() => _StaffHomeState();
+}
+
+class _StaffHomeState extends State<StaffHome> {
+  int _tab = 0;
+  bool _loading = true;
+  String? _error;
+
+  String? _selectedHostelId;
+  List<Map<String, dynamic>> _hostels = [];
+  Map<String, dynamic>? _dashboard;
+  Map<String, dynamic>? _bedMap;
+  List<Map<String, dynamic>> _complaints = [];
+  List<Map<String, dynamic>> _leaves = [];
+  List<Map<String, dynamic>> _residents = [];
+  List<Map<String, dynamic>> _invoices = [];
+
+  bool get _isAccountant => widget.session.user.role == 'accountant';
+  bool get _canBill => widget.session.user.role == 'owner' || widget.session.user.role == 'accountant';
+
+  List<Map<String, dynamic>> _asList(dynamic raw) =>
+      (raw as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAll();
+  }
+
+  String get _hq => _selectedHostelId != null && _selectedHostelId!.isNotEmpty
+      ? '?hostelId=$_selectedHostelId'
+      : '';
+
+  Future<void> _loadAll() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final hostelsRes = await ApiClient.get('/hostels');
+      final hostels = _asList(hostelsRes['hostels']);
+
+      final dash = await ApiClient.get('/dashboard$_hq');
+      final bedMap = await ApiClient.get('/bed-map$_hq');
+      final residentsRes = await ApiClient.get('/residents$_hq');
+
+      List<Map<String, dynamic>> complaints = [];
+      List<Map<String, dynamic>> leaves = [];
+      if (!_isAccountant) {
+        final ops = await Future.wait([
+          ApiClient.get('/complaints$_hq'),
+          ApiClient.get('/leaves$_hq'),
+        ]);
+        complaints = _asList(ops[0]['complaints']);
+        leaves = _asList(ops[1]['leaves']);
+      }
+
+      List<Map<String, dynamic>> invoices = [];
+      if (_canBill) {
+        final invRes = await ApiClient.get('/invoices$_hq');
+        invoices = _asList(invRes['invoices']);
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _hostels = hostels;
+        _dashboard = dash;
+        _bedMap = bedMap;
+        _residents = _asList(residentsRes['residents']);
+        _complaints = complaints;
+        _leaves = leaves;
+        _invoices = invoices;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _updateComplaint(String id, String status) async {
+    try {
+      await ApiClient.patch('/complaints/$id/status', {
+        'status': status,
+        'note': 'Updated from mobile staff app',
+      });
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _decideLeave(String id, String decision) async {
+    try {
+      final res = await ApiClient.patch('/leaves/$id/decision', {'status': decision});
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text((res['guardianAlert'] ?? 'Leave $decision').toString())),
+        );
+      }
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _recordPayment(Map<String, dynamic> inv) async {
+    final resident = inv['residentId'] is Map ? inv['residentId'] : null;
+    final hostelId = inv['hostelId'] is Map
+        ? inv['hostelId']['_id']?.toString()
+        : inv['hostelId']?.toString();
+    final residentId = resident?['_id']?.toString() ?? inv['residentId']?.toString();
+    if (hostelId == null || residentId == null) return;
+
+    final total = ((inv['totalPaise'] as num?) ?? 0) + ((inv['lateFeePaise'] as num?) ?? 0);
+    final paid = (inv['paidPaise'] as num?) ?? 0;
+    final dueRupees = ((total - paid).clamp(0, total) / 100).round();
+
+    final amountCtrl = TextEditingController(text: dueRupees.toString());
+    String mode = 'cash';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Record Payment · ${resident?['name'] ?? ''}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: amountCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Amount (INR)', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: mode,
+                decoration: const InputDecoration(labelText: 'Mode', border: OutlineInputBorder()),
+                items: const ['cash', 'upi', 'bank_transfer']
+                    .map((m) => DropdownMenuItem(value: m, child: Text(m.toUpperCase())))
+                    .toList(),
+                onChanged: (v) => setLocal(() => mode = v ?? 'cash'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Record')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final rupees = num.tryParse(amountCtrl.text.trim()) ?? 0;
+    if (rupees <= 0) return;
+    try {
+      final res = await ApiClient.post('/payments', {
+        'hostelId': hostelId,
+        'residentId': residentId,
+        'amountRupees': rupees,
+        'mode': mode,
+        'reference': 'MOB-${DateTime.now().millisecondsSinceEpoch}',
+      });
+      if (mounted) {
+        final rcp = res['payment'] is Map ? res['payment']['receiptNumber'] : '';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Payment recorded (FIFO). Receipt: $rcp')),
+        );
+      }
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Color _bedColor(String status) {
+    switch (status) {
+      case 'vacant':
+        return Colors.green.shade100;
+      case 'reserved':
+        return Colors.amber.shade100;
+      case 'occupied':
+        return Colors.indigo.shade100;
+      case 'on_notice':
+        return Colors.purple.shade100;
+      default:
+        return Colors.grey.shade300;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final roleLabel = widget.session.user.role.toUpperCase();
+    final tabs = [
+      _buildOverview(),
+      _buildBedMap(),
+      if (!_isAccountant) _buildOperations(),
+      if (_canBill) _buildBilling(),
+      _buildResidents(),
+    ];
+    final destinations = [
+      const NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Overview'),
+      const NavigationDestination(icon: Icon(Icons.bed_outlined), label: 'Beds'),
+      if (!_isAccountant) const NavigationDestination(icon: Icon(Icons.checklist), label: 'Ops'),
+      if (_canBill) const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), label: 'Billing'),
+      const NavigationDestination(icon: Icon(Icons.people_outline), label: 'Residents'),
+    ];
+
+    final safeTab = _tab.clamp(0, tabs.length - 1);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.session.user.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            Text('$roleLabel · ${widget.session.org?.name ?? 'HostelFlow'}',
+                style: const TextStyle(fontSize: 11, color: Colors.black54)),
+          ],
+        ),
+        actions: [
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadAll),
+          IconButton(icon: const Icon(Icons.logout), onPressed: widget.onSignOut),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_hostels.length > 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: DropdownButtonFormField<String?>(
+                initialValue: _selectedHostelId,
+                decoration: const InputDecoration(
+                  labelText: 'Hostel Filter',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(value: null, child: Text('All Assigned Hostels')),
+                  ..._hostels.map((h) => DropdownMenuItem<String?>(
+                        value: h['_id']?.toString(),
+                        child: Text((h['name'] ?? '').toString()),
+                      )),
+                ],
+                onChanged: (v) {
+                  setState(() => _selectedHostelId = v);
+                  _loadAll();
+                },
+              ),
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)))
+                    : RefreshIndicator(onRefresh: _loadAll, child: tabs[safeTab]),
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: safeTab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: destinations,
+      ),
+    );
+  }
+
+  Widget _buildOverview() {
+    final occ = _dashboard?['occupancy'] as Map<String, dynamic>? ?? {};
+    final fin = _dashboard?['finance'] as Map<String, dynamic>? ?? {};
+    final ops = _dashboard?['operations'] as Map<String, dynamic>? ?? {};
+
+    Widget kpi(String label, String value, Color color) => Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                const SizedBox(height: 4),
+                Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
+              ],
+            ),
+          ),
+        );
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          childAspectRatio: 1.55,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          children: [
+            kpi('Occupancy', '${occ['occupancyRate'] ?? 0}%', Colors.indigo),
+            kpi('Vacant Beds', '${occ['vacantBeds'] ?? 0} / ${occ['totalBeds'] ?? 0}', Colors.green.shade700),
+            kpi('Collected', formatINR(fin['totalCollectedPaise'] as num?), Colors.teal.shade700),
+            kpi('Open Dues', formatINR(fin['totalDuesPaise'] as num?), Colors.red.shade700),
+            kpi('Open Issues', '${ops['openComplaints'] ?? 0}', Colors.orange.shade800),
+            kpi('Pending Leaves', '${ops['pendingLeaves'] ?? 0}', Colors.purple.shade700),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBedMap() {
+    final floors = _asList(_bedMap?['floors']);
+    if (floors.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: const [Center(child: Text('No rooms configured yet.'))],
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: const [
+            Chip(label: Text('Vacant', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFDCFCE7)),
+            Chip(label: Text('Reserved', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFFEF3C7)),
+            Chip(label: Text('Occupied', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFE0E7FF)),
+            Chip(label: Text('On Notice', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFF3E8FF)),
+            Chip(label: Text('Maint.', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFE5E7EB)),
+          ],
+        ),
+        const SizedBox(height: 12),
+        ...floors.map((f) {
+          final rooms = _asList(f['rooms']);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text('Floor ${f['floor']}',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              ),
+              ...rooms.map((room) {
+                final beds = _asList(room['beds']);
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Room ${room['number']} · ${formatINR(room['baseRentPaise'] as num?)}/mo',
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: beds.map((b) {
+                            final status = (b['status'] ?? 'vacant').toString();
+                            final res = b['currentResidentId'] is Map ? b['currentResidentId'] : null;
+                            return Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: _bedColor(status),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Bed ${b['label']}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                  Text(res?['name']?.toString() ?? status.toUpperCase(),
+                                      style: const TextStyle(fontSize: 11)),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildOperations() {
+    final pendingLeaves = _leaves.where((l) => l['status'] == 'pending').toList();
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Pending Leaves (${pendingLeaves.length})',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        if (pendingLeaves.isEmpty)
+          const Text('No pending leave requests.', style: TextStyle(color: Colors.black54)),
+        ...pendingLeaves.map((l) {
+          final r = l['residentId'] is Map ? l['residentId'] : null;
+          final id = (l['_id'] ?? '').toString();
+          return Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${r?['name'] ?? 'Resident'} · ${formatDate(l['from'])} → ${formatDate(l['to'])}',
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text('${l['reason'] ?? ''} (${l['destination'] ?? '—'})',
+                      style: const TextStyle(fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () => _decideLeave(id, 'rejected'),
+                        child: const Text('Reject'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () => _decideLeave(id, 'approved'),
+                        child: const Text('Approve'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+        const SizedBox(height: 16),
+        Text('Complaints (${_complaints.length})',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        ..._complaints.map((c) {
+          final r = c['residentId'] is Map ? c['residentId'] : null;
+          final id = (c['_id'] ?? '').toString();
+          final status = (c['status'] ?? 'open').toString();
+          return Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text((c['title'] ?? '').toString(),
+                            style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                      if (c['isOverdue'] == true)
+                        Text('OVERDUE',
+                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.red.shade700)),
+                    ],
+                  ),
+                  Text('${r?['name'] ?? '—'} · Room ${c['roomNumber'] ?? '—'} · ${status.toUpperCase()}',
+                      style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                  const SizedBox(height: 8),
+                  if (status != 'resolved' && status != 'closed')
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        if (status == 'open')
+                          OutlinedButton(
+                            onPressed: () => _updateComplaint(id, 'in_progress'),
+                            child: const Text('Start'),
+                          ),
+                        FilledButton(
+                          onPressed: () => _updateComplaint(id, 'resolved'),
+                          child: const Text('Resolve'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildBilling() {
+    if (_invoices.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: const [Center(child: Text('No invoices found.'))],
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _invoices.length,
+      itemBuilder: (_, i) {
+        final inv = _invoices[i];
+        final r = inv['residentId'] is Map ? inv['residentId'] : null;
+        final total = ((inv['totalPaise'] as num?) ?? 0) + ((inv['lateFeePaise'] as num?) ?? 0);
+        final paid = (inv['paidPaise'] as num?) ?? 0;
+        final due = (total - paid).clamp(0, total);
+        final status = (inv['status'] ?? 'unpaid').toString();
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ListTile(
+            title: Text('${r?['name'] ?? 'Resident'} · ${inv['invoiceNumber']}',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+            subtitle: Text('${inv['period']} · Paid ${formatINR(paid)} / ${formatINR(total)}'),
+            trailing: status == 'paid' || status == 'reversed'
+                ? Chip(label: Text(status.toUpperCase(), style: const TextStyle(fontSize: 10)))
+                : FilledButton(
+                    onPressed: () => _recordPayment(inv),
+                    child: Text('Pay ${formatINR(due)}', style: const TextStyle(fontSize: 12)),
+                  ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildResidents() {
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _residents.length,
+      itemBuilder: (_, i) {
+        final r = _residents[i];
+        final room = r['currentRoomId'] is Map ? r['currentRoomId']['number']?.toString() : '—';
+        final bed = r['currentBedId'] is Map ? r['currentBedId']['label']?.toString() : '—';
+        final dues = (r['openDuesPaise'] as num?) ?? 0;
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ListTile(
+            title: Row(
+              children: [
+                Text((r['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (r['isMinor'] == true) ...[
+                  const SizedBox(width: 6),
+                  const Chip(label: Text('Minor', style: TextStyle(fontSize: 9)), visualDensity: VisualDensity.compact),
+                ],
+              ],
+            ),
+            subtitle: Text('Room $room · Bed $bed · ${r['phone'] ?? ''}'),
+            trailing: Text(
+              formatINR(dues),
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: dues > 0 ? Colors.red.shade700 : Colors.green.shade700,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

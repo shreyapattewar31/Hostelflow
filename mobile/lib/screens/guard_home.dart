@@ -1,0 +1,566 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import '../core/api_client.dart';
+import '../core/models.dart';
+import '../core/offline_gate_queue.dart';
+
+class GuardHome extends StatefulWidget {
+  final SessionData session;
+  final VoidCallback onSignOut;
+
+  const GuardHome({super.key, required this.session, required this.onSignOut});
+
+  @override
+  State<GuardHome> createState() => _GuardHomeState();
+}
+
+class _GuardHomeState extends State<GuardHome> {
+  int _tab = 0;
+  bool _loading = true;
+  bool _syncing = false;
+  bool _offlineMode = false;
+  String? _error;
+
+  final _qrCtrl = TextEditingController();
+  final _searchCtrl = TextEditingController();
+
+  String? _hostelId;
+  List<Map<String, dynamic>> _residents = [];
+  List<Map<String, dynamic>> _logs = [];
+  List<Map<String, dynamic>> _currentlyOut = [];
+  List<Map<String, dynamic>> _visitors = [];
+  List<OfflineGateEntry> _offlineQueue = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _hostelId = widget.session.user.hostelIds.isNotEmpty ? widget.session.user.hostelIds.first : null;
+    _loadAll();
+  }
+
+  @override
+  void dispose() {
+    _qrCtrl.dispose();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<Map<String, dynamic>> _asList(dynamic raw) =>
+      (raw as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().toList();
+
+  Future<void> _loadAll() async {
+    final queue = await OfflineGateQueue.load();
+    setState(() {
+      _loading = true;
+      _error = null;
+      _offlineQueue = queue;
+    });
+    try {
+      final results = await Future.wait([
+        ApiClient.get('/residents'),
+        ApiClient.get('/gate-logs'),
+        ApiClient.get('/visitors'),
+      ]);
+      if (!mounted) return;
+      final residents = _asList(results[0]['residents']);
+      setState(() {
+        _residents = residents;
+        _logs = _asList(results[1]['logs']);
+        _currentlyOut = _asList(results[1]['currentlyOut']);
+        _visitors = _asList(results[2]['visitors']);
+        if (_hostelId == null && residents.isNotEmpty) {
+          final h = residents.first['hostelId'];
+          _hostelId = h is Map ? h['_id']?.toString() : h?.toString();
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _recordGate({
+    required String direction,
+    String? residentId,
+    String? qrCode,
+    required String residentLabel,
+  }) async {
+    final hostelId = _hostelId;
+    if (hostelId == null || hostelId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No assigned hostel found.')),
+      );
+      return;
+    }
+
+    // Resolve residentId from local residents list for QR-only offline entries (sync API requires residentId)
+    String? resolvedResidentId = residentId;
+    if ((resolvedResidentId == null || resolvedResidentId.isEmpty) && qrCode != null && qrCode.isNotEmpty) {
+      final target = qrCode.trim().toUpperCase();
+      for (final r in _residents) {
+        if ((r['qrCode'] ?? '').toString().trim().toUpperCase() == target) {
+          resolvedResidentId = r['_id']?.toString();
+          break;
+        }
+      }
+    }
+
+    final clientId = 'mob-${DateTime.now().microsecondsSinceEpoch}';
+    final entry = OfflineGateEntry(
+      clientId: clientId,
+      hostelId: hostelId,
+      residentId: resolvedResidentId,
+      qrCode: qrCode,
+      residentLabel: residentLabel,
+      direction: direction,
+      atIso: DateTime.now().toIso8601String(),
+    );
+
+    if (_offlineMode) {
+      if (resolvedResidentId == null || resolvedResidentId.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('QR not found in loaded residents list. Use resident search while offline.')),
+        );
+        return;
+      }
+      await OfflineGateQueue.enqueue(entry);
+      final q = await OfflineGateQueue.load();
+      setState(() => _offlineQueue = q);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Queued offline ($direction): $residentLabel')),
+        );
+      }
+      return;
+    }
+
+    try {
+      await ApiClient.post('/gate-logs', {
+        'hostelId': hostelId,
+        'residentId': ?residentId,
+        if (qrCode != null && qrCode.isNotEmpty) 'qrCode': qrCode,
+        'direction': direction,
+        'clientId': clientId,
+        'method': qrCode != null && qrCode.isNotEmpty ? 'qr' : 'search',
+      });
+      _qrCtrl.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Recorded $direction for $residentLabel')),
+        );
+      }
+      await _loadAll();
+    } catch (e) {
+      // Fall back to offline queue on network failure so no gate movement is lost (OPS-7)
+      await OfflineGateQueue.enqueue(entry);
+      final q = await OfflineGateQueue.load();
+      setState(() => _offlineQueue = q);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Network error — saved to offline queue: $residentLabel')),
+        );
+      }
+    }
+  }
+
+  Future<void> _syncOfflineQueue() async {
+    if (_offlineQueue.isEmpty || _syncing) return;
+    setState(() => _syncing = true);
+    try {
+      final payload = _offlineQueue.map((e) => e.toSyncPayload()).toList();
+      final res = await ApiClient.post('/gate-logs/sync', {'entries': payload});
+      await OfflineGateQueue.clear();
+      setState(() {
+        _offlineQueue = [];
+        _offlineMode = false;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Synced ${res['synced'] ?? payload.length} log(s) successfully.')),
+        );
+      }
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Sync failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _logVisitor() async {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final purposeCtrl = TextEditingController();
+    String? residentId = _residents.isNotEmpty ? _residents.first['_id']?.toString() : null;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Log Visitor'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Visitor Name', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Phone', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: purposeCtrl,
+                  decoration: const InputDecoration(labelText: 'Purpose', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: residentId,
+                  decoration: const InputDecoration(labelText: 'Visiting Resident', border: OutlineInputBorder()),
+                  items: _residents
+                      .map((r) => DropdownMenuItem(
+                            value: r['_id'].toString(),
+                            child: Text((r['name'] ?? '').toString()),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setLocal(() => residentId = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Check In')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || _hostelId == null || residentId == null) return;
+    try {
+      await ApiClient.post('/visitors', {
+        'hostelId': _hostelId,
+        'residentId': residentId,
+        'name': nameCtrl.text.trim(),
+        'phone': phoneCtrl.text.trim(),
+        'purpose': purposeCtrl.text.trim().isEmpty ? 'Visit' : purposeCtrl.text.trim(),
+      });
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _checkoutVisitor(String id) async {
+    try {
+      await ApiClient.patch('/visitors/$id/checkout');
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.session.user.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            const Text('Guard Gate Console', style: TextStyle(fontSize: 11, color: Colors.black54)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: _offlineMode ? 'Offline Queue Mode ON' : 'Online Mode',
+            icon: Icon(_offlineMode ? Icons.cloud_off : Icons.cloud_done,
+                color: _offlineMode ? Colors.amber.shade800 : Colors.green.shade700),
+            onPressed: () => setState(() => _offlineMode = !_offlineMode),
+          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadAll),
+          IconButton(icon: const Icon(Icons.logout), onPressed: widget.onSignOut),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_offlineQueue.isNotEmpty)
+            MaterialBanner(
+              backgroundColor: Colors.amber.shade50,
+              content: Text('${_offlineQueue.length} gate log(s) queued offline.'),
+              actions: [
+                TextButton(
+                  onPressed: _syncing ? null : _syncOfflineQueue,
+                  child: Text(_syncing ? 'Syncing...' : 'SYNC NOW'),
+                ),
+              ],
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _tab == 0
+                    ? _buildGateTab()
+                    : _tab == 1
+                        ? _buildLogsTab()
+                        : _buildVisitorsTab(),
+          ),
+        ],
+      ),
+      floatingActionButton: _tab == 2
+          ? FloatingActionButton.extended(
+              onPressed: _logVisitor,
+              icon: const Icon(Icons.person_add),
+              label: const Text('Visitor'),
+            )
+          : null,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.qr_code_scanner), label: 'Gate'),
+          NavigationDestination(icon: Icon(Icons.history), label: 'Logs'),
+          NavigationDestination(icon: Icon(Icons.badge_outlined), label: 'Visitors'),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openQrScanner() async {
+    final scanned = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const _QrScannerPage()),
+    );
+    if (scanned != null && scanned.trim().isNotEmpty && mounted) {
+      setState(() => _qrCtrl.text = scanned.trim());
+    }
+  }
+
+  Widget _buildGateTab() {
+    final query = _searchCtrl.text.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? _residents
+        : _residents
+            .where((r) =>
+                (r['name'] ?? '').toString().toLowerCase().contains(query) ||
+                (r['qrCode'] ?? '').toString().toLowerCase().contains(query))
+            .toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(_error!, style: TextStyle(color: Colors.red.shade700)),
+          ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Quick QR Entry / Exit', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _qrCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Resident QR Code',
+                          prefixIcon: Icon(Icons.qr_code),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      tooltip: 'Scan QR with Camera',
+                      onPressed: _openQrScanner,
+                      style: IconButton.styleFrom(minimumSize: const Size(52, 56)),
+                      icon: const Icon(Icons.qr_code_scanner),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          final qr = _qrCtrl.text.trim();
+                          if (qr.isEmpty) return;
+                          _recordGate(direction: 'exit', qrCode: qr, residentLabel: qr);
+                        },
+                        icon: const Icon(Icons.logout),
+                        label: const Text('EXIT'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final qr = _qrCtrl.text.trim();
+                          if (qr.isEmpty) return;
+                          _recordGate(direction: 'entry', qrCode: qr, residentLabel: qr);
+                        },
+                        icon: const Icon(Icons.login),
+                        label: const Text('ENTRY'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _searchCtrl,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'Search resident by name or QR',
+            prefixIcon: Icon(Icons.search),
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 10),
+        ...filtered.map((r) {
+          final id = (r['_id'] ?? '').toString();
+          final name = (r['name'] ?? '').toString();
+          final room = r['currentRoomId'] is Map ? r['currentRoomId']['number']?.toString() : null;
+          return Card(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('Room ${room ?? '—'} · ${r['qrCode'] ?? ''}'),
+              trailing: Wrap(
+                spacing: 4,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _recordGate(direction: 'exit', residentId: id, residentLabel: name),
+                    child: const Text('OUT', style: TextStyle(fontSize: 12)),
+                  ),
+                  FilledButton(
+                    onPressed: () => _recordGate(direction: 'entry', residentId: id, residentLabel: name),
+                    child: const Text('IN', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildLogsTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Currently Out (${_currentlyOut.length})',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        if (_currentlyOut.isEmpty)
+          const Text('All residents are currently inside.', style: TextStyle(color: Colors.black54)),
+        ..._currentlyOut.map((l) {
+          final r = l['residentId'] is Map ? l['residentId'] : null;
+          return Card(
+            color: Colors.orange.shade50,
+            margin: const EdgeInsets.only(bottom: 8),
+            child: ListTile(
+              leading: const Icon(Icons.warning_amber, color: Colors.orange),
+              title: Text((r?['name'] ?? 'Resident').toString()),
+              subtitle: Text('Exited ${formatDateTime(l['at'])}'),
+            ),
+          );
+        }),
+        const SizedBox(height: 16),
+        const Text('Recent Gate Logs', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        ..._logs.take(30).map((l) {
+          final r = l['residentId'] is Map ? l['residentId'] : null;
+          final dir = (l['direction'] ?? '').toString();
+          return Card(
+            margin: const EdgeInsets.only(bottom: 6),
+            child: ListTile(
+              leading: Icon(dir == 'exit' ? Icons.arrow_upward : Icons.arrow_downward,
+                  color: dir == 'exit' ? Colors.orange : Colors.green),
+              title: Text((r?['name'] ?? 'Resident').toString()),
+              subtitle: Text('${dir.toUpperCase()} · ${formatDateTime(l['at'])}'),
+              trailing: Text((l['method'] ?? '').toString(), style: const TextStyle(fontSize: 11)),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildVisitorsTab() {
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: _visitors.length,
+      itemBuilder: (_, i) {
+        final v = _visitors[i];
+        final r = v['residentId'] is Map ? v['residentId'] : null;
+        final checkedOut = v['outAt'] != null;
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ListTile(
+            title: Text((v['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text('Visiting ${r?['name'] ?? '—'} · ${v['purpose'] ?? ''}\nIn: ${formatDateTime(v['inAt'])}'),
+            isThreeLine: true,
+            trailing: checkedOut
+                ? const Chip(label: Text('OUT', style: TextStyle(fontSize: 10)))
+                : OutlinedButton(
+                    onPressed: () => _checkoutVisitor((v['_id'] ?? '').toString()),
+                    child: const Text('Check Out'),
+                  ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _QrScannerPage extends StatefulWidget {
+  const _QrScannerPage();
+
+  @override
+  State<_QrScannerPage> createState() => _QrScannerPageState();
+}
+
+class _QrScannerPageState extends State<_QrScannerPage> {
+  bool _handled = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Scan Resident QR Pass')),
+      body: MobileScanner(
+        onDetect: (capture) {
+          if (_handled) return;
+          for (final barcode in capture.barcodes) {
+            final value = barcode.rawValue;
+            if (value != null && value.trim().isNotEmpty) {
+              _handled = true;
+              Navigator.of(context).pop(value.trim());
+              return;
+            }
+          }
+        },
+      ),
+    );
+  }
+}

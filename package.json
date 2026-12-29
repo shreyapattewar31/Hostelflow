@@ -1,0 +1,20 @@
+{
+  "name": "hostel-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "./backend/node_modules/.bin/tsx server.ts",
+    "build": "npm run build --workspace=hostel-management-frontend && npm run build --workspace=hostel-management-backend",
+    "start": "NODE_ENV=production ./backend/node_modules/.bin/tsx server.ts",
+    "lint": "npm run lint --workspace=hostel-management-frontend",
+    "seed": "npm run seed --workspace=hostel-management-backend",
+    "test": "npm run test --workspace=hostel-management-backend"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^12.1.0"
+  }
+}

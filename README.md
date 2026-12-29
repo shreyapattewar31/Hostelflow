@@ -9,9 +9,10 @@ A full-stack multi-tenant SaaS platform designed for private hostels and PGs in 
 ## Tech Stack (Matches Architecture, Page 8)
 
 - **Backend API**: Node.js, Express, TypeScript, Mongoose (modular monolith)
-- **Database**: MongoDB (all collections except `plans` carry `orgId`; hostel-level records also carry `hostelId`)
+- **Database**: MongoDB (all collections except `plans` carry `orgId`; hostel-level records also carry `hostelId`) — plus automatic in-memory `mongodb-memory-server` fallback in dev (`DEMO_MODE=true`)
 - **Web App**: Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Lucide Icons
-- **Auth & Isolation**: JWT with `orgId` strictly derived from signed token (never request body), role-based access control, assigned `hostelIds` scoping, and read-only enforcement on suspended organisations.
+- **Mobile App (Android)**: Flutter (`mobile/`) — unified role-based app for Resident, Guard (w/ camera QR scanner `mobile_scanner` + offline gate queue & sync), Owner, Warden, and Accountant
+- **Auth & Isolation**: JWT with `orgId` strictly derived from signed token (never request body), role-based access control, assigned `hostelIds` scoping, Super Admin 2FA, and read-only enforcement on suspended organisations.
 - **Money**: Stored and computed as integer **paise** (`1 INR = 100 paise`). Rounded to the nearest rupee on invoice totals only.
 
 ---
@@ -19,50 +20,82 @@ A full-stack multi-tenant SaaS platform designed for private hostels and PGs in 
 ## Folder Structure
 
 ```text
-hostel management system/
+Hostelflow/
+├── server.ts                # Unified single-port dev/prod server (Express + Next.js on :3000)
 ├── backend/
 │   ├── src/
-│   │   ├── config/          # env.ts, db.ts
+│   │   ├── config/          # env.ts, db.ts, redis.ts (w/ dev mock fallback)
 │   │   ├── middleware/      # auth.ts (JWT, orgId isolation, RBAC, ORG-4 read-only)
-│   │   ├── models/          # core.ts, billing.ts, operations.ts (all 20 collections)
-│   │   ├── routes/          # auth, admin, property, residents, billing, operations, public
-│   │   ├── utils/           # billingRules.ts, audit.ts, helpers.ts
+│   │   ├── models/          # core.ts, billing.ts, operations.ts, paymentOrder.ts
+│   │   ├── routes/          # auth, super_admin_auth, admin, property, staff, residents, billing, operations, public
+│   │   ├── services/        # otpService, smsProvider, emailService, whatsappService, billingScheduler, invoiceGenerator, rateLimiter
+│   │   ├── utils/           # billingRules.ts, audit.ts, helpers.ts, razorpay.ts, signedLinks.ts
 │   │   ├── seed.ts          # Demo seed data (2 orgs, 3 hostels, 14 beds, all roles)
-│   │   └── server.ts        # Express entry point
-│   └── tests/
-│       └── billingRules.test.ts  # Automated unit tests for PDF billing examples
-└── frontend/
-    └── src/
-        ├── app/
-        │   ├── page.tsx                 # Login (OTP / Trial Signup / Demo Switcher) + AppShell
-        │   └── enquiry/[hostelId]/      # Public shareable enquiry form (RES-1)
-        ├── components/                  # Overview, BedMap, Residents, Billing, Operations, Community, SuperAdmin, ResidentPortal
-        └── lib/api.ts                   # Typed fetch client, INR formatter, CSV export
+│   │   └── server.ts        # Standalone Express entry point
+│   └── tests/               # Automated unit, RBAC, security, Redis & billing rule tests
+├── frontend/
+│   └── src/
+│       ├── app/
+│       │   ├── page.tsx                 # Login (OTP / Password / 2FA / Trial Signup) + AppShell
+│       │   ├── enquiry/[hostelId]/      # Public shareable enquiry form (RES-1)
+│       │   ├── pay/[token]/             # Public signed payment link page
+│       │   └── invite/accept/           # Staff invitation acceptance page
+│       ├── components/                  # Overview, BedMap, Residents, Billing, Operations, Community, SuperAdmin, ResidentPortal, StaffDashboard
+│       └── lib/api.ts                   # Typed fetch client, INR formatter, CSV export
+└── mobile/                  # Flutter Android app (Resident, Guard w/ offline sync, Owner, Warden, Accountant)
 ```
 
 ---
 
-## Getting Started
+## Getting Started (Local Demo — Zero External Services)
 
 ### Prerequisites
 - Node.js 18+
-- MongoDB running locally on `mongodb://127.0.0.1:27017`
+- Flutter SDK (optional, for the Android app in `mobile/`)
 
-### 1. Backend API
+### 1. Web App + Backend API (Unified Server)
 ```bash
-cd backend
+# From repo root
 npm install
-npm run seed    # Seeds plans, 2 orgs, 3 hostels, rooms, beds, residents, invoices, logs
-npm test        # Runs billing rules unit tests (exact PDF Page 6 & 7 examples)
-npm run dev     # Starts API on http://localhost:5000
+cp .env.example .env
 ```
+Set these development values in `.env`:
+```env
+NODE_ENV=development
+PORT=3000
+CORS_ORIGIN=http://localhost:3000
+FRONTEND_URL=http://localhost:3000
+DEMO_MODE=true
+ENABLE_DEMO_AUTH=true
+NEXT_PUBLIC_API_URL=/api
+NEXT_PUBLIC_ENABLE_DEMO_AUTH=true
+REDIS_PROVIDER=mock
+SMS_PROVIDER=mock
+MOCK_OTP_CODE=123456
+EMAIL_PROVIDER=mock
+MOCK_EMAIL=true
+MOCK_WHATSAPP=true
+JWT_SECRET=<generate-a-local-32-byte-hex-secret>
+OTP_HMAC_SECRET=<generate-a-local-32-byte-hex-secret>
+```
+Then start both the API and Next.js web app on `http://localhost:3000`:
+```bash
+npm run dev
+```
+- Web App: `http://localhost:3000`
+- Health Check: `http://localhost:3000/api/health`
 
-### 2. Frontend Web App
+*(To use a real local MongoDB instead of in-memory demo mode, set `DEMO_MODE=false`, configure `MONGODB_URI`, and run `npm run seed` once.)*
+
+### 2. Flutter Android App (`mobile/`)
 ```bash
-cd frontend
-npm install
-npm run dev     # Starts Next.js app on http://localhost:3000
+cd mobile
+flutter pub get
+flutter run
 ```
+- **Android Emulator** connects to `http://10.0.2.2:3000/api` by default.
+- **Physical Android Phone (same Wi-Fi):** tap the ⚙️ icon on the login screen and set the API URL to `http://<your-PC-LAN-IP>:3000/api`.
+- Build debug APK: `flutter build apk --debug`
 
 ---
 
@@ -75,7 +108,7 @@ npm run dev     # Starts Next.js app on http://localhost:3000
 | **Accountant** | `9820011225` | Billing, payments, expenses, deposits |
 | **Guard** | `9820011226` | Gate QR/search log, offline sync, visitors |
 | **Resident** | `9890112201` | Aarav Sharma (mobile-first resident portal) |
-| **Super Admin** | `9999999999` | Platform console (orgs, plans, suspend/read-only) |
+| **Super Admin** | `9999999999` | Platform console (password `Demo@123` + 2FA OTP `123456`) |
 | **Other Org (Isolation)** | `9876500011` | Metro Living Hostels (separate tenant) |
 
 ---

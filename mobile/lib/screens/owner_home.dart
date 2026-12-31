@@ -5,6 +5,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../core/api_client.dart';
 import '../core/app_theme.dart';
 import '../core/models.dart';
+import '../services/payment_service.dart';
 import 'room_management.dart';
 
 enum _OwnerSection {
@@ -113,6 +114,71 @@ class _OwnerHomeState extends State<OwnerHome> {
         duration: const Duration(seconds: 3),
       ),
     );
+  }
+
+  Future<void> _upgradeSubscription(Map<String, dynamic> plan) async {
+    final planId = (plan['_id'] ?? plan['id'])?.toString();
+    final planName = (plan['name'] ?? 'Plan').toString();
+    final priceMonthlyPaise = (plan['priceMonthlyPaise'] as num?)?.toInt() ?? 0;
+    final priceMonthlyRupees = priceMonthlyPaise / 100;
+
+    if (planId == null) {
+      _notify('Invalid plan selected', isError: true);
+      return;
+    }
+
+    // Show confirmation dialog
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Upgrade to $planName'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Plan: $planName', style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text('Price: ₹${priceMonthlyRupees.toStringAsFixed(2)}/month',
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 10),
+            const Text('You will be redirected to Razorpay for secure payment.'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Proceed to Payment'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      PaymentService.init(); // Initialize Razorpay
+      
+      // Initiate Razorpay payment for subscription
+      await PaymentService.initiateSubscriptionPayment(
+        planId: planId,
+        planName: planName,
+        amountRupees: priceMonthlyRupees,
+        onSuccess: (result) {
+          _notify('✓ Subscription upgraded successfully to $planName!');
+          Future.delayed(const Duration(seconds: 2), () {
+            _bootstrap(); // Reload subscription data
+          });
+        },
+        onError: (error) {
+          _notify('Payment failed: $error', isError: true);
+        },
+      );
+    } catch (e) {
+      _notify('Error initiating payment: $e', isError: true);
+    }
   }
 
   Future<void> _bootstrap() async {
@@ -3314,47 +3380,97 @@ class _OwnerHomeState extends State<OwnerHome> {
             ),
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text((p['name'] ?? code).toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                            if (isCurrent) ...[
-                              const SizedBox(width: 6),
-                              buildStatusBadge('CURRENT', fg: HfColors.primary, bg: HfColors.primaryLight),
-                            ],
+                            Row(
+                              children: [
+                                Text((p['name'] ?? code).toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                                if (isCurrent) ...[
+                                  const SizedBox(width: 6),
+                                  buildStatusBadge('CURRENT', fg: HfColors.primary, bg: HfColors.primaryLight),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${hLim < 0 ? 'Unlimited' : hLim} hostel(s) · ${bLim < 0 ? 'Unlimited' : bLim} beds',
+                              style: const TextStyle(fontSize: 12, color: HfColors.textMuted),
+                            ),
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${hLim < 0 ? 'Unlimited' : hLim} hostel(s) · ${bLim < 0 ? 'Unlimited' : bLim} beds',
-                          style: const TextStyle(fontSize: 12, color: HfColors.textMuted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        isCustom
-                            ? (p['customPricingLabel'] ?? 'Custom').toString()
-                            : '${formatINR(p['priceMonthlyPaise'] as num?)}/mo',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: HfColors.textPrimary),
                       ),
-                      if (!isCurrent && code != 'trial' && !isCustom)
-                        TextButton(
-                          onPressed: () {
-                            _notify('Upgrade checkout for ${p['name']} is completed securely via Razorpay on the Web app.');
-                          },
-                          child: const Text('Upgrade', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            isCustom
+                                ? (p['customPricingLabel'] ?? 'Custom').toString()
+                                : '${formatINR(p['priceMonthlyPaise'] as num?)}/mo',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: HfColors.textPrimary),
+                          ),
+                          if (!isCurrent && code != 'trial' && !isCustom) ...[
+                            const SizedBox(height: 6),
+                            FilledButton(
+                              onPressed: () async {
+                                await _upgradeSubscription(p);
+                              },
+                              child: const Text('Upgrade', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                            ),
+                          ] else if (isCurrent) ...[
+                            const SizedBox(height: 6),
+                            TextButton(
+                              onPressed: null,
+                              child: const Text('Active Plan', style: TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                        ],
+                      ),
                     ],
                   ),
+                  if (p['features'] != null || p['description'] != null) ...[
+                    const SizedBox(height: 12),
+                    const Divider(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (p['description'] != null)
+                            Text(
+                              p['description']?.toString() ?? '',
+                              style: const TextStyle(fontSize: 12, color: HfColors.textMuted),
+                            ),
+                          if (p['features'] != null) ...[
+                            const SizedBox(height: 6),
+                            ..._asList(p['features']).map((f) {
+                              final feature = (f['name'] ?? f.toString()) as String;
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: Row(
+                                  children: [
+                                    const Text('• ', style: TextStyle(color: HfColors.primary, fontWeight: FontWeight.bold)),
+                                    Expanded(
+                                      child: Text(
+                                        feature,
+                                        style: const TextStyle(fontSize: 11, color: HfColors.textPrimary),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

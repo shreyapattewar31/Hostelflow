@@ -398,7 +398,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const hostelId = req.query.hostelId as string | undefined;
     const filter = getOrgFilter(req, hostelId);
-    const residentFields = req.auth!.role === "guard" ? "name phone qrCode" : "name phone qrCode guardian";
+    const residentFields = req.auth!.role === "guard" ? "name phone qrCode status" : "name phone qrCode guardian status";
     const logs = await GateLog.find(filter)
       .populate("residentId", residentFields)
       .populate("hostelId", "name curfewTime")
@@ -406,7 +406,8 @@ router.get(
       .limit(100)
       .lean();
 
-    // Compute late list: residents whose latest log is "exit"
+    // Compute currently out list: residents whose latest log is "exit" and status is active/on_notice
+    // Excludes moved_out residents to prevent them from appearing in guard monitoring displays
     const latestByResident = new Map<string, typeof logs[number]>();
     for (const log of logs) {
       const rid = (log.residentId as unknown as { _id: Types.ObjectId })?._id?.toString();
@@ -414,7 +415,10 @@ router.get(
         latestByResident.set(rid, log);
       }
     }
-    const currentlyOut = Array.from(latestByResident.values()).filter((l) => l.direction === "exit");
+    const currentlyOut = Array.from(latestByResident.values()).filter((l) => {
+      const residentStatus = (l.residentId as unknown as { status?: string })?.status;
+      return l.direction === "exit" && residentStatus !== "moved_out";
+    });
 
     res.json({ logs, currentlyOut });
   })
@@ -491,9 +495,16 @@ router.post(
       return;
     }
 
-    // Prevent duplicate consecutive live movement in the same direction (e.g. exit while already out)
+    // Prevent duplicate consecutive live movement in the same direction (OPS-4, OPS-5)
+    // Check latest log at or before the recorded time to handle delayed offline records
     if (data.method !== "offline_sync") {
-      const latest = await GateLog.findOne({ orgId, hostelId, residentId: resident._id }).sort({ at: -1 }).lean();
+      const recordTime = data.at ? new Date(data.at) : new Date();
+      const latest = await GateLog.findOne({ 
+        orgId, 
+        hostelId, 
+        residentId: resident._id,
+        at: { $lte: recordTime }
+      }).sort({ at: -1 }).lean();
       if (latest && latest.direction === data.direction) {
         res.status(409).json({
           error: `Invalid movement: ${resident.name} is already marked as ${data.direction === "exit" ? "OUT" : "IN"}.`,
@@ -553,7 +564,7 @@ router.post(
   })
 );
 
-/* OPS-7: Batch sync offline gate logs */
+/* OPS-7: Batch sync offline gate logs with consecutive movement validation and chronological processing */
 router.post(
   "/gate-logs/sync",
   requireRoles("owner", "warden", "guard"),
@@ -572,48 +583,99 @@ router.post(
     });
     const { entries } = schema.parse(req.body);
     const orgId = new Types.ObjectId(req.auth!.orgId!);
+    
     let synced = 0;
     let deduplicated = 0;
-
     let rejected = 0;
+    
     const hostelCurfewCache = new Map<string, string>();
+    // Track latest direction per resident to validate consecutive movements during batch processing
+    const residentLatestDir = new Map<string, { direction: string; at: Date }>();
 
-    for (const e of entries) {
+    // Sort entries chronologically for consistent state tracking
+    const sortedEntries = [...entries].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+
+    for (const e of sortedEntries) {
+      // Check for duplicate clientId (idempotency - OPS-7)
       const exists = await GateLog.findOne({ clientId: e.clientId }).lean();
       if (exists) {
         deduplicated++;
         continue;
       }
+
+      // Validate hostel and resident IDs
       if (!Types.ObjectId.isValid(e.hostelId) || !Types.ObjectId.isValid(e.residentId)) {
         rejected++;
         continue;
       }
-      const hId = await assertHostelAccess(req, e.hostelId);
-      const resident = await Resident.findOne({ _id: e.residentId, orgId, hostelId: hId, status: { $in: ["active", "on_notice"] } }).select("_id").lean();
-      if (!resident) {
+
+      try {
+        const hId = await assertHostelAccess(req, e.hostelId);
+        const resident = await Resident.findOne({ 
+          _id: e.residentId, 
+          orgId, 
+          hostelId: hId, 
+          status: { $in: ["active", "on_notice"] } 
+        }).select("_id name").lean();
+        
+        if (!resident) {
+          rejected++;
+          continue;
+        }
+
+        const recordKey = `${hId.toString()}:${resident._id.toString()}`;
+        const recordTime = new Date(e.at);
+
+        // Check consecutive movement in database (from already-synced logs)
+        const dbLatest = await GateLog.findOne({ 
+          orgId, 
+          hostelId: hId, 
+          residentId: resident._id,
+          at: { $lte: recordTime }
+        }).sort({ at: -1 }).lean();
+
+        // Check consecutive movement in current batch
+        const batchLatest = residentLatestDir.get(recordKey);
+
+        // Determine what the latest movement state is (prioritize database, then batch)
+        const latestState = dbLatest || (batchLatest ? { direction: batchLatest.direction, at: batchLatest.at } : null);
+
+        // Reject if same direction as latest
+        if (latestState && latestState.direction === e.direction) {
+          rejected++;
+          continue;
+        }
+
+        // Fetch hostel curfew time
+        const hKey = hId.toString();
+        if (!hostelCurfewCache.has(hKey)) {
+          const h = await Hostel.findById(hId).select("curfewTime").lean();
+          hostelCurfewCache.set(hKey, h?.curfewTime || "22:30");
+        }
+
+        // Create the log entry
+        const isLateReturn = e.direction === "entry" && isPastCurfew(recordTime, hostelCurfewCache.get(hKey)!);
+        await GateLog.create({
+          orgId,
+          hostelId: hId,
+          residentId: resident._id,
+          direction: e.direction,
+          at: recordTime,
+          guardId: new Types.ObjectId(req.auth!.userId),
+          clientId: e.clientId,
+          method: "offline_sync",
+          note: e.note,
+          isLateReturn,
+        });
+
+        // Update batch tracking
+        residentLatestDir.set(recordKey, { direction: e.direction, at: recordTime });
+        synced++;
+      } catch (error) {
+        // Authorization or other errors
         rejected++;
         continue;
       }
-      const hKey = hId.toString();
-      if (!hostelCurfewCache.has(hKey)) {
-        const h = await Hostel.findById(hId).select("curfewTime").lean();
-        hostelCurfewCache.set(hKey, h?.curfewTime || "22:30");
-      }
-      const at = new Date(e.at);
-      const isLateReturn = e.direction === "entry" && isPastCurfew(at, hostelCurfewCache.get(hKey)!);
-      await GateLog.create({
-        orgId,
-        hostelId: hId,
-        residentId: resident._id,
-        direction: e.direction,
-        at,
-        guardId: new Types.ObjectId(req.auth!.userId),
-        clientId: e.clientId,
-        method: "offline_sync",
-        note: e.note,
-        isLateReturn,
-      });
-      synced++;
     }
 
     res.json({ synced, deduplicated, rejected, total: entries.length });
@@ -805,6 +867,116 @@ router.post(
       await notice.save();
     }
     res.json({ notice, acknowledged: true });
+  })
+);
+
+/* COM-2: Date-wise Meal Attendance & Opt-Out Summary (Owner & Warden scoped by org + assigned hostels) */
+router.get(
+  "/menu/summary",
+  requireRoles("owner", "warden"),
+  asyncHandler(async (req, res) => {
+    const hostelId = req.query.hostelId as string | undefined;
+    const rawDate = typeof req.query.date === "string" ? req.query.date.trim() : "";
+    const mealFilter =
+      req.query.meal === "breakfast" || req.query.meal === "lunch" || req.query.meal === "dinner"
+        ? (req.query.meal as "breakfast" | "lunch" | "dinner")
+        : null;
+
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayStr;
+
+    const filter = getOrgFilter(req, hostelId);
+
+    const eligibleResidents = await Resident.find({
+      ...filter,
+      status: { $in: ["active", "on_notice"] },
+      foodIncluded: true,
+    })
+      .select("name phone hostelId currentRoomId currentBedId status")
+      .populate("hostelId", "name code mealOptOutCutoffHour")
+      .populate("currentRoomId", "number floor")
+      .populate("currentBedId", "label")
+      .sort({ name: 1 })
+      .lean();
+
+    const eligibleIds = eligibleResidents.map((r) => r._id);
+    const eligibleIdSet = new Set(eligibleIds.map((id) => id.toString()));
+
+    const optOutQuery: Record<string, unknown> = {
+      ...filter,
+      date: targetDate,
+      residentId: { $in: eligibleIds },
+    };
+    if (mealFilter) optOutQuery.meal = mealFilter;
+
+    const dateOptOuts = eligibleIds.length > 0 ? await MealOptOut.find(optOutQuery).lean() : [];
+
+    const optedOutByMeal: Record<"breakfast" | "lunch" | "dinner", Set<string>> = {
+      breakfast: new Set<string>(),
+      lunch: new Set<string>(),
+      dinner: new Set<string>(),
+    };
+
+    for (const o of dateOptOuts) {
+      const rid = o.residentId.toString();
+      if (eligibleIdSet.has(rid)) {
+        optedOutByMeal[o.meal].add(rid);
+      }
+    }
+
+    let cutoffHour = 20;
+    if (hostelId && Types.ObjectId.isValid(hostelId)) {
+      const h = await Hostel.findOne({ _id: hostelId, orgId: filter.orgId })
+        .select("mealOptOutCutoffHour")
+        .lean();
+      if (typeof h?.mealOptOutCutoffHour === "number") cutoffHour = h.mealOptOutCutoffHour;
+    } else if (eligibleResidents.length > 0) {
+      const firstHostel = eligibleResidents[0].hostelId as unknown as { mealOptOutCutoffHour?: number } | null;
+      if (typeof firstHostel?.mealOptOutCutoffHour === "number") cutoffHour = firstHostel.mealOptOutCutoffHour;
+    }
+
+    const totalEligibleResidents = eligibleResidents.length;
+    const optOutCounts = {
+      breakfast: optedOutByMeal.breakfast.size,
+      lunch: optedOutByMeal.lunch.size,
+      dinner: optedOutByMeal.dinner.size,
+    };
+    const expectedCounts = {
+      breakfast: Math.max(0, totalEligibleResidents - optOutCounts.breakfast),
+      lunch: Math.max(0, totalEligibleResidents - optOutCounts.lunch),
+      dinner: Math.max(0, totalEligibleResidents - optOutCounts.dinner),
+    };
+
+    const residents = eligibleResidents.map((r) => {
+      const rid = r._id.toString();
+      const hostelDoc = r.hostelId as unknown as { _id?: Types.ObjectId; name?: string; code?: string } | null;
+      const roomDoc = r.currentRoomId as unknown as { number?: string } | null;
+      const bedDoc = r.currentBedId as unknown as { label?: string } | null;
+      return {
+        _id: rid,
+        name: r.name,
+        phone: r.phone,
+        hostelName: hostelDoc?.name || "",
+        hostelCode: hostelDoc?.code || "",
+        roomNumber: roomDoc?.number || "—",
+        bedLabel: bedDoc?.label || "—",
+        status: r.status,
+        breakfast: optedOutByMeal.breakfast.has(rid) ? "opted_out" : "expected",
+        lunch: optedOutByMeal.lunch.has(rid) ? "opted_out" : "expected",
+        dinner: optedOutByMeal.dinner.has(rid) ? "opted_out" : "expected",
+      };
+    });
+
+    res.json({
+      date: targetDate,
+      mealFilter: mealFilter || "all",
+      cutoffHour,
+      totalEligibleResidents,
+      optOutCounts,
+      expectedCounts,
+      residents,
+    });
   })
 );
 

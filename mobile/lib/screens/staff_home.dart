@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/api_client.dart';
 import '../core/models.dart';
@@ -25,7 +26,11 @@ class _StaffHomeState extends State<StaffHome> {
   List<Map<String, dynamic>> _leaves = [];
   List<Map<String, dynamic>> _residents = [];
   List<Map<String, dynamic>> _invoices = [];
+  Map<String, dynamic>? _mealSummary;
+  DateTime _summaryDate = DateTime.now();
+  String _summaryMeal = 'all';
 
+  bool get _isWarden => widget.session.user.role == 'warden';
   bool get _isAccountant => widget.session.user.role == 'accountant';
   bool get _canBill => widget.session.user.role == 'owner' || widget.session.user.role == 'accountant';
 
@@ -42,6 +47,24 @@ class _StaffHomeState extends State<StaffHome> {
       ? '?hostelId=$_selectedHostelId'
       : '';
 
+  String get _summaryDateStr =>
+      '${_summaryDate.year}-${_summaryDate.month.toString().padLeft(2, '0')}-${_summaryDate.day.toString().padLeft(2, '0')}';
+
+  Future<void> _loadMealSummary() async {
+    if (_isAccountant) return;
+    final params = <String>['date=$_summaryDateStr'];
+    if (_selectedHostelId != null && _selectedHostelId!.isNotEmpty) {
+      params.add('hostelId=$_selectedHostelId');
+    }
+    if (_summaryMeal != 'all') {
+      params.add('meal=$_summaryMeal');
+    }
+    try {
+      final res = await ApiClient.get('/menu/summary?${params.join('&')}');
+      if (mounted) setState(() => _mealSummary = res);
+    } catch (_) {}
+  }
+
   Future<void> _loadAll() async {
     setState(() {
       _loading = true;
@@ -57,13 +80,21 @@ class _StaffHomeState extends State<StaffHome> {
 
       List<Map<String, dynamic>> complaints = [];
       List<Map<String, dynamic>> leaves = [];
+      Map<String, dynamic>? mealSummary;
       if (!_isAccountant) {
+        final summaryParams = <String>['date=$_summaryDateStr'];
+        if (_selectedHostelId != null && _selectedHostelId!.isNotEmpty) {
+          summaryParams.add('hostelId=$_selectedHostelId');
+        }
+        if (_summaryMeal != 'all') summaryParams.add('meal=$_summaryMeal');
         final ops = await Future.wait([
           ApiClient.get('/complaints$_hq'),
           ApiClient.get('/leaves$_hq'),
+          ApiClient.get('/menu/summary?${summaryParams.join('&')}'),
         ]);
         complaints = _asList(ops[0]['complaints']);
         leaves = _asList(ops[1]['leaves']);
+        mealSummary = ops[2];
       }
 
       List<Map<String, dynamic>> invoices = [];
@@ -81,6 +112,7 @@ class _StaffHomeState extends State<StaffHome> {
         _complaints = complaints;
         _leaves = leaves;
         _invoices = invoices;
+        _mealSummary = mealSummary;
       });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -406,9 +438,133 @@ class _StaffHomeState extends State<StaffHome> {
 
   Widget _buildOperations() {
     final pendingLeaves = _leaves.where((l) => l['status'] == 'pending').toList();
+    final ms = _mealSummary;
+    final optOuts = (ms?['optOutCounts'] as Map<String, dynamic>?) ?? {};
+    final expected = (ms?['expectedCounts'] as Map<String, dynamic>?) ?? {};
+    final messResidents = _asList(ms?['residents']);
+    final eligible = (ms?['totalEligibleResidents'] as num?)?.toInt() ?? 0;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (ms != null) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Meal Attendance & Opt-Out',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: _summaryDate,
+                            firstDate: DateTime.now().subtract(const Duration(days: 30)),
+                            lastDate: DateTime.now().add(const Duration(days: 30)),
+                          );
+                          if (picked != null) {
+                            setState(() => _summaryDate = picked);
+                            await _loadMealSummary();
+                          }
+                        },
+                        icon: const Icon(Icons.calendar_today, size: 14),
+                        label: Text(_summaryDateStr, style: const TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                  Text('Eligible mess residents: $eligible',
+                      style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      Chip(
+                        label: Text('Breakfast: ${expected['breakfast'] ?? 0} exp · ${optOuts['breakfast'] ?? 0} out',
+                            style: const TextStyle(fontSize: 11)),
+                        backgroundColor: Colors.amber.shade50,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      Chip(
+                        label: Text('Lunch: ${expected['lunch'] ?? 0} exp · ${optOuts['lunch'] ?? 0} out',
+                            style: const TextStyle(fontSize: 11)),
+                        backgroundColor: Colors.lightBlue.shade50,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      Chip(
+                        label: Text('Dinner: ${expected['dinner'] ?? 0} exp · ${optOuts['dinner'] ?? 0} out',
+                            style: const TextStyle(fontSize: 11)),
+                        backgroundColor: Colors.purple.shade50,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    children: ['all', 'breakfast', 'lunch', 'dinner'].map((m) {
+                      return ChoiceChip(
+                        label: Text(m.toUpperCase(), style: const TextStyle(fontSize: 10)),
+                        selected: _summaryMeal == m,
+                        onSelected: (_) {
+                          setState(() => _summaryMeal = m);
+                          _loadMealSummary();
+                        },
+                        visualDensity: VisualDensity.compact,
+                      );
+                    }).toList(),
+                  ),
+                  const Divider(height: 16),
+                  if (messResidents.isEmpty)
+                    const Text('No mess-enrolled residents found.',
+                        style: TextStyle(fontSize: 12, color: Colors.black54))
+                  else
+                    ...messResidents.map((r) {
+                      final statusText = _summaryMeal == 'all'
+                          ? 'B:${r['breakfast'] == 'opted_out' ? 'Out' : 'Exp'} · L:${r['lunch'] == 'opted_out' ? 'Out' : 'Exp'} · D:${r['dinner'] == 'opted_out' ? 'Out' : 'Exp'}'
+                          : (r[_summaryMeal] == 'opted_out' ? 'OPTED OUT' : 'EXPECTED');
+                      final anyOut = _summaryMeal == 'all'
+                          ? (r['breakfast'] == 'opted_out' || r['lunch'] == 'opted_out' || r['dinner'] == 'opted_out')
+                          : r[_summaryMeal] == 'opted_out';
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text((r['name'] ?? '').toString(),
+                                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                                  Text('Room ${r['roomNumber'] ?? '—'} / Bed ${r['bedLabel'] ?? '—'}',
+                                      style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              statusText,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: anyOut ? Colors.red.shade700 : Colors.green.shade700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Text('Pending Leaves (${pendingLeaves.length})',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
@@ -536,38 +692,168 @@ class _StaffHomeState extends State<StaffHome> {
     );
   }
 
-  Widget _buildResidents() {
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: _residents.length,
-      itemBuilder: (_, i) {
-        final r = _residents[i];
-        final room = r['currentRoomId'] is Map ? r['currentRoomId']['number']?.toString() : '—';
-        final bed = r['currentBedId'] is Map ? r['currentBedId']['label']?.toString() : '—';
-        final dues = (r['openDuesPaise'] as num?) ?? 0;
-        return Card(
-          margin: const EdgeInsets.only(bottom: 8),
-          child: ListTile(
-            title: Row(
+  String _csvEscape(dynamic v) => '"${(v ?? '').toString().replaceAll('"', '""')}"';
+
+  Future<void> _exportOccupancyCsv() async {
+    try {
+      final res = await ApiClient.get('/residents$_hq');
+      final all = _asList(res['residents']);
+      final operational = all.where((r) {
+        final s = (r['status'] ?? '').toString();
+        return s == 'active' || s == 'on_notice';
+      }).toList();
+
+      const headers = [
+        'Name',
+        'Phone',
+        'Status',
+        'Hostel Name',
+        'Floor',
+        'Room Number',
+        'Bed Number',
+        'Joining Date',
+      ];
+      final rows = operational.map((r) {
+        final hostel = r['hostelId'] is Map ? r['hostelId'] : null;
+        final room = r['currentRoomId'] is Map ? r['currentRoomId'] : null;
+        final bed = r['currentBedId'] is Map ? r['currentBedId'] : null;
+        return [
+          r['name'] ?? '',
+          r['phone'] ?? '',
+          r['status'] ?? '',
+          hostel?['name'] ?? '—',
+          room?['floor'] != null ? room!['floor'] : '—',
+          room?['number'] ?? '—',
+          bed?['label'] ?? '—',
+          formatDate(r['joinedAt']),
+        ].map(_csvEscape).join(',');
+      });
+
+      final csv = [headers.map(_csvEscape).join(','), ...rows].join('\n');
+      if (!mounted) return;
+
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Resident Occupancy CSV'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text((r['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
-                if (r['isMinor'] == true) ...[
-                  const SizedBox(width: 6),
-                  const Chip(label: Text('Minor', style: TextStyle(fontSize: 9)), visualDensity: VisualDensity.compact),
-                ],
+                Text(
+                  '${operational.length} active / on-notice resident(s). Financial details excluded.',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      csv,
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                    ),
+                  ),
+                ),
               ],
             ),
-            subtitle: Text('Room $room · Bed $bed · ${r['phone'] ?? ''}'),
-            trailing: Text(
-              formatINR(dues),
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: dues > 0 ? Colors.red.shade700 : Colors.green.shade700,
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            FilledButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: csv));
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Occupancy CSV copied to clipboard.')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('Copy CSV'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Widget _buildResidents() {
+    final visibleResidents = _isWarden
+        ? _residents.where((r) => r['status'] == 'active' || r['status'] == 'on_notice').toList()
+        : _residents;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (_isWarden)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: _exportOccupancyCsv,
+                icon: const Icon(Icons.download, size: 16),
+                label: const Text('Export Occupancy CSV'),
               ),
             ),
           ),
-        );
-      },
+        if (visibleResidents.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: Text('No active or on-notice residents found.')),
+          )
+        else
+          ...visibleResidents.map((r) {
+            final room = r['currentRoomId'] is Map ? r['currentRoomId']['number']?.toString() : '—';
+            final floor = r['currentRoomId'] is Map ? r['currentRoomId']['floor']?.toString() : null;
+            final bed = r['currentBedId'] is Map ? r['currentBedId']['label']?.toString() : '—';
+            final hostel = r['hostelId'] is Map ? r['hostelId']['name']?.toString() : null;
+            final status = (r['status'] ?? '').toString();
+            final dues = (r['openDuesPaise'] as num?) ?? 0;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text((r['name'] ?? '').toString(),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          overflow: TextOverflow.ellipsis),
+                    ),
+                    if (r['isMinor'] == true) ...[
+                      const SizedBox(width: 6),
+                      const Chip(label: Text('Minor', style: TextStyle(fontSize: 9)), visualDensity: VisualDensity.compact),
+                    ],
+                  ],
+                ),
+                subtitle: Text(
+                  _isWarden
+                      ? '${hostel ?? 'Hostel'} · ${floor != null ? 'Floor $floor · ' : ''}Room $room · Bed $bed\n${r['phone'] ?? ''} · Joined ${formatDate(r['joinedAt'])}'
+                      : 'Room $room · Bed $bed · ${r['phone'] ?? ''}',
+                ),
+                isThreeLine: _isWarden,
+                trailing: _isWarden
+                    ? Chip(
+                        label: Text(status.replaceAll('_', ' ').toUpperCase(), style: const TextStyle(fontSize: 10)),
+                        visualDensity: VisualDensity.compact,
+                      )
+                    : Text(
+                        formatINR(dues),
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: dues > 0 ? Colors.red.shade700 : Colors.green.shade700,
+                        ),
+                      ),
+              ),
+            );
+          }),
+      ],
     );
   }
 }

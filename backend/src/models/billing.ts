@@ -239,7 +239,7 @@ export interface IReminder {
   reminderType: BillingReminderType;
   scheduledFor: Date;
   sentAt?: Date;
-  status: "pending" | "sent" | "failed" | "skipped";
+  status: "pending" | "sent" | "queued_mock" | "failed" | "skipped";
   channel: "email" | "sms" | "whatsapp";
   messageId?: string;
   error?: string;
@@ -256,7 +256,7 @@ const reminderSchema = new Schema<IReminder>(
     reminderType: { type: String, enum: ["before", "on_due", "after"], required: true },
     scheduledFor: { type: Date, required: true },
     sentAt: { type: Date },
-    status: { type: String, enum: ["pending", "sent", "failed", "skipped"], default: "pending" },
+    status: { type: String, enum: ["pending", "sent", "queued_mock", "failed", "skipped"], default: "pending" },
     channel: { type: String, enum: ["email", "sms", "whatsapp"], required: true },
     messageId: { type: String },
     error: { type: String },

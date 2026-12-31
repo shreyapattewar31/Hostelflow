@@ -15,7 +15,7 @@ import {
   Utensils,
   X,
 } from "lucide-react";
-import { apiFetch, formatDate, formatINR, formatDateTime, AuthUser } from "@/lib/api";
+import { apiFetch, formatDate, formatINR, formatDateTime, formatHour12Hour, formatTime12Hour, AuthUser } from "@/lib/api";
 
 declare global {
   interface Window {
@@ -440,7 +440,7 @@ export function ResidentPortalView({ user }: { user: AuthUser }) {
     }
   };
 
-  const formatCutoff = `${String(cutoffHour).padStart(2, "0")}:00`;
+  const formatCutoff = formatHour12Hour(cutoffHour);
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
@@ -472,7 +472,7 @@ export function ResidentPortalView({ user }: { user: AuthUser }) {
             {profile?.currentBedId?.label || "—"}
           </p>
           <p className="text-indigo-200 text-xs mt-1">
-            Curfew: {profile?.hostelId?.curfewTime || "22:30"} · Status:{" "}
+            Curfew: {formatTime12Hour(profile?.hostelId?.curfewTime || "22:30")} · Status:{" "}
             <span className="capitalize font-semibold">{(profile?.status || "active").replace("_", " ")}</span>
           </p>
         </div>
@@ -539,9 +539,10 @@ export function ResidentPortalView({ user }: { user: AuthUser }) {
           )}
           {invoices.map((inv) => {
             const lateFee = inv.lateFeePaise || 0;
-            const due = Math.max(0, inv.totalPaise + lateFee - inv.paidPaise);
+            const isReversed = inv.status === "reversed";
+            const due = isReversed ? 0 : Math.max(0, inv.totalPaise + lateFee - inv.paidPaise);
             return (
-              <div key={inv._id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+              <div key={inv._id} className={`py-3 flex flex-wrap items-center justify-between gap-3 ${isReversed ? "opacity-60" : ""}`}>
                 <div>
                   <div className="text-sm font-semibold">
                     {inv.invoiceNumber} ({inv.period})
@@ -553,12 +554,16 @@ export function ResidentPortalView({ user }: { user: AuthUser }) {
                   </div>
                   <div className="text-xs text-slate-500">
                     Total {formatINR(inv.totalPaise)}
-                    {lateFee > 0 && <span className="text-rose-600"> + {formatINR(lateFee)} late fee</span>}
+                    {!isReversed && lateFee > 0 && <span className="text-rose-600"> + {formatINR(lateFee)} late fee</span>}
                     {" · "}Paid {formatINR(inv.paidPaise)}
-                    {due > 0 && <span className="text-rose-700 font-semibold"> · Balance {formatINR(due)}</span>}
+                    {!isReversed && due > 0 && <span className="text-rose-700 font-semibold"> · Balance {formatINR(due)}</span>}
                   </div>
                 </div>
-                {due > 0 ? (
+                {isReversed ? (
+                  <span className="px-2.5 py-1 bg-slate-100 text-slate-600 border border-slate-200 text-xs font-semibold rounded-full">
+                    Reversed
+                  </span>
+                ) : due > 0 ? (
                   <button
                     onClick={() => payNow(inv)}
                     disabled={payingId === inv._id || paymentBusy}

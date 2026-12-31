@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Ban, Building2, Download, Eye, PauseCircle, PlayCircle, Plus, RefreshCw, Search, Shield, X } from "lucide-react";
-import { API_BASE, apiFetch, formatDate, formatINR, loadSession } from "@/lib/api";
+import { API_BASE, apiFetch, formatDate, formatINR, loadSession, logApiError } from "@/lib/api";
 
 interface OrgRow {
   _id: string;
@@ -132,7 +132,7 @@ export function SuperAdminView() {
         if (ret) setRetention(ret);
         setLogs(al.logs || []);
       })
-      .catch(console.error);
+      .catch(logApiError);
   };
 
   useEffect(() => {

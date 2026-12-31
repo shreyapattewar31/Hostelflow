@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ArrowRightLeft, Edit2, Plus, Upload, Wrench, X } from "lucide-react";
-import { apiFetch, BED_STATUS_META, formatDate, formatINR } from "@/lib/api";
+import { apiFetch, BED_STATUS_META, formatDate, formatINR, logApiError } from "@/lib/api";
 
 interface BedItem {
   _id: string;
@@ -64,7 +64,7 @@ export function BedMapView({ hostelId, canEdit, isOwner = true }: { hostelId: st
         setFloors(d.floors || []);
         setStats(d.stats || {});
       })
-      .catch(console.error)
+      .catch(logApiError)
       .finally(() => setLoading(false));
   };
 

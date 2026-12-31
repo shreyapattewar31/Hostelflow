@@ -308,7 +308,7 @@ router.patch(
   })
 );
 
-/* Upgrade or Downgrade subscription plan */
+/* Upgrade or Downgrade subscription plan with validation (ORG-4) */
 router.patch(
   "/organisations/:id/plan",
   asyncHandler(async (req, res) => {
@@ -331,7 +331,45 @@ router.patch(
       return;
     }
 
-    const oldPlanDoc = org.planId as unknown as { _id: Types.ObjectId; code?: string };
+    // Validate plan change against current usage (ORG-4: Downgrade validation)
+    const [hostelsCount, bedsCount] = await Promise.all([
+      Hostel.countDocuments({ orgId: org._id, deleted: false }),
+      Bed.countDocuments({ orgId: org._id }),
+    ]);
+
+    const oldPlanDoc = org.planId as unknown as { code?: string; hostelLimit?: number; bedLimit?: number };
+    const isDowngrade = (PLAN_ORDER[newPlanCode] ?? 50) < (PLAN_ORDER[oldPlanDoc?.code ?? ""] ?? 50);
+
+    if (isDowngrade) {
+      // Validate hostel limit
+      if (newPlan.hostelLimit !== -1 && hostelsCount > newPlan.hostelLimit) {
+        res.status(400).json({
+          error: `Cannot downgrade to ${newPlan.name}: Your organisation currently has ${hostelsCount} hostel(s), but the ${newPlan.name} plan allows only ${newPlan.hostelLimit} hostel(s).`,
+          code: "PLAN_DOWNGRADE_EXCEEDS_HOSTEL_LIMIT",
+          current: { hostels: hostelsCount, beds: bedsCount },
+          target: { hostelLimit: newPlan.hostelLimit, bedLimit: newPlan.bedLimit },
+        });
+        return;
+      }
+
+      // Validate bed limit (accounting for custom limits)
+      const effectiveBedLimit = newPlan.isCustomPricing ? (customBedLimit ?? 1000) : newPlan.bedLimit;
+      if (effectiveBedLimit !== -1 && bedsCount > effectiveBedLimit) {
+        res.status(400).json({
+          error: `Cannot downgrade to ${newPlan.name}: Your organisation currently has ${bedsCount} bed(s), but the ${newPlan.name} plan allows only ${effectiveBedLimit} bed(s).`,
+          code: "PLAN_DOWNGRADE_EXCEEDS_BED_LIMIT",
+          current: { hostels: hostelsCount, beds: bedsCount },
+          target: { hostelLimit: newPlan.hostelLimit, bedLimit: effectiveBedLimit },
+        });
+        return;
+      }
+    }
+
+    // Plan change is valid - proceed atomically
+    const beforeOrg = await Organisation.findById(org._id)
+      .select("planId subscriptionStatus renewsAt")
+      .lean();
+
     org.planId = newPlan._id;
     org.customBedLimit = newPlan.isCustomPricing ? customBedLimit : undefined;
 
@@ -344,8 +382,15 @@ router.patch(
       action: "ORG_PLAN_CHANGED",
       entity: "organisation",
       entityId: org._id.toString(),
-      before: { planId: oldPlanDoc?._id?.toString?.() ?? String(oldPlanDoc), planCode: oldPlanDoc?.code },
-      after: { planId: newPlan._id.toString(), planCode: newPlan.code, customBedLimit: org.customBedLimit },
+      before: {
+        planId: beforeOrg?.planId?.toString?.() ?? String(beforeOrg?.planId),
+        planCode: oldPlanDoc?.code,
+      },
+      after: {
+        planId: newPlan._id.toString(),
+        planCode: newPlan.code,
+        customBedLimit: org.customBedLimit,
+      },
     });
 
     res.json({

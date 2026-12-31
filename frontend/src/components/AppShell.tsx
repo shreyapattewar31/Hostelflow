@@ -8,6 +8,7 @@ import {
   Building2,
   ClipboardList,
   CreditCard,
+  Crown,
   LayoutDashboard,
   LogOut,
   Shield,
@@ -25,6 +26,7 @@ import { StaffView } from "./StaffView";
 import { SuperAdminView } from "./SuperAdminView";
 import { ResidentPortalView } from "./ResidentPortalView";
 import { StaffDashboardView } from "./StaffDashboardView";
+import { SubscriptionView } from "./SubscriptionView";
 
 interface HostelOption {
   _id: string;
@@ -144,6 +146,7 @@ export function AppShell({
           { id: "billing", label: "Billing & Receipts", icon: CreditCard },
           { id: "operations", label: "Ops & Gate", icon: ClipboardList },
           { id: "community", label: "Notices & Reports", icon: Bell },
+          { id: "subscription", label: "Subscription", icon: Crown },
         ];
 
   const isOwner = user.role === "owner";
@@ -190,7 +193,13 @@ export function AppShell({
 
         <div className="p-4 border-t border-slate-800 space-y-3">
           {planUsage && (
-            <div className="p-3 rounded-lg bg-slate-800/80 text-xs">
+            <button
+              type="button"
+              onClick={() => isOwner && setActiveTab("subscription")}
+              className={`w-full text-left p-3 rounded-lg bg-slate-800/80 text-xs transition ${
+                isOwner ? "hover:bg-slate-800 cursor-pointer" : "cursor-default"
+              }`}
+            >
               <div className="flex justify-between text-slate-300 mb-1">
                 <span>{planUsage.planName} Plan</span>
                 <span>
@@ -207,7 +216,12 @@ export function AppShell({
                   style={{ width: `${planUsage.limit === -1 ? 10 : Math.min(100, planUsage.percentUsed)}%` }}
                 />
               </div>
-            </div>
+              {isOwner && (
+                <div className="mt-1.5 text-[10px] font-semibold text-indigo-400">
+                  Manage / Upgrade Plan →
+                </div>
+              )}
+            </button>
           )}
           <div className="flex items-center justify-between">
             <div className="min-w-0">
@@ -314,6 +328,15 @@ export function AppShell({
               isReadOnly={isReadOnly}
               hostelLimit={org?.planId?.hostelLimit}
               onHostelsChanged={refreshHostels}
+              onUpgradeClick={() => setActiveTab("subscription")}
+            />
+          )}
+          {activeTab === "subscription" && isOwner && (
+            <SubscriptionView
+              onUpgraded={(updatedOrg) => {
+                if (updatedOrg) setOrg(updatedOrg);
+                refreshHostels();
+              }}
             />
           )}
           {activeTab === "staff" && <StaffView isOwner={isOwner} isReadOnly={isReadOnly} />}

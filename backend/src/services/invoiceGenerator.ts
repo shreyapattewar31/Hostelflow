@@ -43,7 +43,7 @@ export async function generateMonthlyInvoices({
   const dueAt = new Date(year, month - 1, hostel.billingSettings.dueDay || 5);
 
   const allotments = await Allotment.find({ orgId, hostelId, status: "active" })
-    .populate("residentId", "name status expectedStayDays")
+    .populate("residentId", "name status expectedStayDays joinedAt")
     .lean();
 
   const items: GenerateInvoicesResult["items"] = [];
@@ -55,8 +55,58 @@ export async function generateMonthlyInvoices({
       name: string;
       status: string;
       expectedStayDays?: number;
+      joinedAt?: Date;
     };
     if (!resident || resident.status === "moved_out") continue;
+
+    // Eligibility check based on resident joining date (handles first-day & mid-month admissions)
+    const joinDate = resident.joinedAt ? new Date(resident.joinedAt) : null;
+    if (joinDate && !Number.isNaN(joinDate.getTime())) {
+      const joiningPeriod = `${joinDate.getFullYear()}-${String(joinDate.getMonth() + 1).padStart(2, "0")}`;
+      if (period < joiningPeriod) {
+        items.push({
+          residentId: resident._id.toString(),
+          residentName: resident.name,
+          totalPaise: 0,
+          gstPaise: 0,
+          skipped: true,
+          reason: `Not joined yet (joined ${joiningPeriod})`,
+        });
+        continue;
+      }
+      if (period === joiningPeriod) {
+        items.push({
+          residentId: resident._id.toString(),
+          residentName: resident.name,
+          totalPaise: 0,
+          gstPaise: 0,
+          skipped: true,
+          reason: "Joining month already covered by pro-rata joining invoice",
+        });
+        continue;
+      }
+    }
+
+    // Extra safeguard: skip if an active joining invoice already exists for this period
+    const existingJoining = await Invoice.findOne({
+      orgId,
+      residentId: resident._id,
+      period,
+      type: "joining",
+      status: { $ne: "reversed" },
+    }).lean();
+
+    if (existingJoining) {
+      items.push({
+        residentId: resident._id.toString(),
+        residentName: resident.name,
+        totalPaise: existingJoining.totalPaise,
+        gstPaise: 0,
+        skipped: true,
+        reason: "Joining month already billed via joining invoice",
+      });
+      continue;
+    }
 
     const existing = await Invoice.findOne({
       orgId,

@@ -159,10 +159,15 @@ export async function runBillingScheduler(now: Date = new Date()): Promise<Sched
   const openInvoiceDocs = await Invoice.find({
     status: { $in: ["unpaid", "partial"] },
     dueAt: { $lt: now },
-  });
+  }).populate("residentId", "joinedAt");
   for (const inv of openInvoiceDocs) {
     const hostel = hostelMap.get(inv.hostelId.toString());
     if (!hostel) continue;
+    // Never accrue late fees on an invoice whose due date precedes resident admission
+    const residentDoc = inv.residentId as unknown as { joinedAt?: Date } | null;
+    if (residentDoc?.joinedAt && startOfDay(new Date(inv.dueAt)) < startOfDay(new Date(residentDoc.joinedAt))) {
+      continue;
+    }
     const { feePaise } = calculateLateFeePaise(new Date(inv.dueAt), now, {
       lateFeePerDayPaise: hostel.billingSettings.lateFeePerDayPaise ?? 5000,
       lateFeeCapPaise: hostel.billingSettings.lateFeeCapPaise ?? 50000,
@@ -175,6 +180,22 @@ export async function runBillingScheduler(now: Date = new Date()): Promise<Sched
   }
 
   /* 6. Idempotent rent payment reminders */
+  // Skip/cancel any still-pending reminders whose invoice is now paid, waived, or reversed
+  const nonPayableInvoices = await Invoice.find({
+    status: { $in: ["paid", "waived", "reversed"] },
+  })
+    .select("_id status")
+    .lean();
+  if (nonPayableInvoices.length > 0) {
+    await Reminder.updateMany(
+      {
+        invoiceId: { $in: nonPayableInvoices.map((i) => i._id) },
+        status: "pending",
+      },
+      { $set: { status: "skipped", error: "Invoice no longer payable" } }
+    );
+  }
+
   const invoices = await Invoice.find({ status: { $in: ["unpaid", "partial"] } })
     .populate("residentId", "name phone email")
     .populate("hostelId", "billingSettings name")
@@ -230,7 +251,7 @@ export async function runBillingScheduler(now: Date = new Date()): Promise<Sched
       );
       const text = `Hi ${resident.name}, your hostel rent invoice ${invoice.invoiceNumber} for ${invoice.period} is due on ${dueAt.toLocaleDateString("en-IN")}. Amount due: ₹${(balanceDue / 100).toFixed(2)}.`;
 
-      let delivery: { success: boolean; messageId?: string; error?: string } = {
+      let delivery: { success: boolean; provider?: string; messageId?: string; error?: string } = {
         success: false,
         error: "No contact channel",
       };
@@ -245,6 +266,21 @@ export async function runBillingScheduler(now: Date = new Date()): Promise<Sched
         delivery = await whatsappService.sendTextMessage({ phone: resident.phone, text });
       }
 
+      const isMockDelivery =
+        delivery.success &&
+        (delivery.provider === "Mock Email" ||
+          delivery.provider === "Mock WhatsApp" ||
+          Boolean(delivery.messageId?.startsWith("mock")));
+
+      const reminderStatus: "sent" | "queued_mock" | "failed" | "skipped" =
+        channel === "email" || resident.phone
+          ? delivery.success
+            ? isMockDelivery
+              ? "queued_mock"
+              : "sent"
+            : "failed"
+          : "skipped";
+
       try {
         await Reminder.create({
           orgId: invoice.orgId,
@@ -253,15 +289,15 @@ export async function runBillingScheduler(now: Date = new Date()): Promise<Sched
           invoiceId: invoice._id,
           reminderType: job.type,
           scheduledFor: job.date,
-          sentAt: delivery.success ? new Date() : undefined,
-          status: channel === "email" || resident.phone ? (delivery.success ? "sent" : "failed") : "skipped",
+          sentAt: reminderStatus === "sent" ? new Date() : undefined,
+          status: reminderStatus,
           channel,
           messageId: delivery.messageId,
           error: delivery.error,
           key,
         });
-        if (delivery.success) result.remindersSent++;
-        else if (channel === "email" || resident.phone) result.remindersFailed++;
+        if (reminderStatus === "sent" || reminderStatus === "queued_mock") result.remindersSent++;
+        else if (reminderStatus === "failed") result.remindersFailed++;
         else result.remindersSkipped++;
       } catch (err: unknown) {
         if ((err as { code?: number })?.code === 11000) continue;

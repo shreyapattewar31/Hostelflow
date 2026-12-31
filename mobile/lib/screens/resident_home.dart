@@ -540,24 +540,41 @@ class _ResidentHomeState extends State<ResidentHome> {
         ..._invoices.map((inv) {
           final total = ((inv['totalPaise'] as num?) ?? 0) + ((inv['lateFeePaise'] as num?) ?? 0);
           final paid = (inv['paidPaise'] as num?) ?? 0;
-          final due = (total - paid).clamp(0, total);
           final status = (inv['status'] ?? 'unpaid').toString();
+          final isReversed = status == 'reversed';
+          final due = isReversed ? 0 : (total - paid).clamp(0, total);
           return Card(
             margin: const EdgeInsets.only(bottom: 8),
             child: ListTile(
               title: Text('${inv['invoiceNumber']} (${inv['period']})',
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-              subtitle: Text('Due ${formatDate(inv['dueAt'])} · Paid ${formatINR(paid)} / ${formatINR(total)}'),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    color: isReversed ? Colors.black54 : null,
+                  )),
+              subtitle: Text(
+                isReversed
+                    ? 'Reversed · ${inv['reversedReason'] ?? 'No longer payable'}'
+                    : 'Due ${formatDate(inv['dueAt'])} · Paid ${formatINR(paid)} / ${formatINR(total)}',
+              ),
               trailing: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(formatINR(due), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text(formatINR(due),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: isReversed ? Colors.black45 : null,
+                      )),
                   Text(status.toUpperCase(),
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.bold,
-                        color: status == 'paid' ? Colors.green.shade700 : Colors.orange.shade800,
+                        color: status == 'paid'
+                            ? Colors.green.shade700
+                            : isReversed
+                                ? Colors.grey.shade600
+                                : Colors.orange.shade800,
                       )),
                 ],
               ),

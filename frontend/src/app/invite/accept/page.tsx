@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Building2, CheckCircle2, AlertTriangle, Loader2 } from "lucide-react";
 import { API_BASE } from "@/lib/api";
+import { PasswordInput } from "@/components/PasswordInput";
 
 interface InviteMeta {
   name: string;
@@ -173,8 +174,7 @@ function AcceptInviteContent() {
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Set Password (min 8 characters) *</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       required
                       minLength={8}
                       className="w-full px-3 py-2 border rounded-lg text-sm"
@@ -184,8 +184,7 @@ function AcceptInviteContent() {
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Confirm Password *</label>
-                    <input
-                      type="password"
+                    <PasswordInput
                       required
                       minLength={8}
                       className="w-full px-3 py-2 border rounded-lg text-sm"

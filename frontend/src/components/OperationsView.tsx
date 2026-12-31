@@ -149,10 +149,10 @@ export function OperationsView({ hostelId, role }: { hostelId: string; role: str
       setOfflineQueue([]);
       localStorage.removeItem(OFFLINE_QUEUE_KEY);
       const rejectedNote = res.rejected ? `, ${res.rejected} rejected` : "";
-      setMsg(`Offline sync complete: ${res.synced} synced, ${res.deduplicated} deduplicated${rejectedNote}.`);
+      showMsg(`Offline sync complete: ${res.synced} synced, ${res.deduplicated} deduplicated${rejectedNote}.`, "success");
       load();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Offline sync failed. Entries remain queued.");
+      showMsg(err instanceof Error ? err.message : "Offline sync failed. Entries remain queued.", "error");
     } finally {
       syncingRef.current = false;
       setSyncing(false);
@@ -201,6 +201,7 @@ export function OperationsView({ hostelId, role }: { hostelId: string; role: str
   const lateReturnsToday = logs.filter((l) => l.isLateReturn && new Date(l.at).toDateString() === todayStr).length;
   const movementsToday = logs.filter((l) => new Date(l.at).toDateString() === todayStr).length;
   const visitorsInside = visitors.filter((v) => !v.outAt).length;
+  const visitorsCheckedOut = visitors.length - visitorsInside;
 
   const updateComplaint = async (id: string, status: string) => {
     try {
@@ -348,24 +349,24 @@ export function OperationsView({ hostelId, role }: { hostelId: string; role: str
 
   const logVisitor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!hostelId) return setMsg("Please select a specific hostel first.");
+    if (!hostelId) return showMsg("Please select a specific hostel first.", "error");
     try {
       await apiFetch("/visitors", { method: "POST", body: JSON.stringify({ hostelId, ...visForm }) });
       setVisForm({ name: "", phone: "", purpose: "", residentId: "" });
-      setMsg("Visitor checked in.");
+      showMsg("Visitor checked in.", "success");
       load();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Failed to check in visitor");
+      showMsg(err instanceof Error ? err.message : "Failed to check in visitor", "error");
     }
   };
 
   const checkoutVisitor = async (visitorId: string) => {
     try {
       await apiFetch(`/visitors/${visitorId}/checkout`, { method: "PATCH" });
-      setMsg("Visitor marked out.");
+      showMsg("Visitor marked out.", "success");
       load();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Failed to check out visitor");
+      showMsg(err instanceof Error ? err.message : "Failed to check out visitor", "error");
     }
   };
 
@@ -544,15 +545,24 @@ export function OperationsView({ hostelId, role }: { hostelId: string; role: str
                 </button>
               </div>
               <div className="border-t pt-3 space-y-1.5">
-                <button
-                  onClick={() => recordGate("exit", true)}
-                  className="w-full py-1.5 text-xs border border-slate-300 rounded-lg text-slate-600 inline-flex items-center justify-center gap-1.5 hover:bg-slate-50"
-                >
-                  <WifiOff className="w-3.5 h-3.5" /> Queue Offline Exit (Simulation)
-                </button>
-                <p className="text-[10px] text-slate-400 text-center">
-                  Real offline browser entries auto-queue in localStorage and auto-sync when online.
-                </p>
+                {process.env.NODE_ENV === "development" && (
+                  <>
+                    <button
+                      onClick={() => recordGate("exit", true)}
+                      className="w-full py-1.5 text-xs border border-slate-300 rounded-lg text-slate-600 inline-flex items-center justify-center gap-1.5 hover:bg-slate-50"
+                    >
+                      <WifiOff className="w-3.5 h-3.5" /> Queue Offline Exit (Simulation)
+                    </button>
+                    <p className="text-[10px] text-slate-400 text-center">
+                      Real offline browser entries auto-queue in localStorage and auto-sync when online.
+                    </p>
+                  </>
+                )}
+                {process.env.NODE_ENV !== "development" && (
+                  <p className="text-[10px] text-slate-400 text-center">
+                    When offline, entries auto-queue in localStorage and auto-sync when online.
+                  </p>
+                )}
               </div>
               <div className="pt-2">
                 <div className="text-xs font-bold text-rose-600 uppercase mb-2">Currently Out / Late List ({currentlyOut.length})</div>
@@ -745,28 +755,50 @@ export function OperationsView({ hostelId, role }: { hostelId: string; role: str
               <button type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg">Check-in Visitor</button>
             </form>
 
-            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm lg:col-span-2 divide-y divide-slate-100">
-              {visitors.map((v) => (
-                <div key={v._id} className="py-3 flex flex-wrap justify-between items-center gap-2 text-sm">
-                  <div>
-                    <div className="font-semibold">{v.name} <span className="text-xs font-normal text-slate-500">({v.phone})</span></div>
-                    <div className="text-xs text-slate-500">Visiting {v.residentId?.name} · {v.purpose || "General"} · In {formatDateTime(v.inAt)}</div>
-                  </div>
-                  {v.outAt ? (
-                    <span className="text-xs text-slate-500">Out {formatDateTime(v.outAt)}</span>
-                  ) : (
-                    <button
-                      onClick={() => checkoutVisitor(v._id)}
-                      className="px-2.5 py-1 text-xs border rounded-md hover:bg-slate-50"
-                    >
-                      Mark Out
-                    </button>
-                  )}
+            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm lg:col-span-2 space-y-4">
+              <div className="grid grid-cols-3 gap-3 pb-4 border-b border-slate-100">
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500">Total visitors</div>
+                  <div className="text-xl font-bold text-slate-900 mt-0.5">{visitors.length}</div>
                 </div>
-              ))}
-              {visitors.length === 0 && (
-                <div className="py-6 text-center text-xs text-slate-400">No visitors logged yet.</div>
-              )}
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500">Currently inside</div>
+                  <div className="text-xl font-bold text-emerald-600 mt-0.5">{visitorsInside}</div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500">Checked out</div>
+                  <div className="text-xl font-bold text-slate-700 mt-0.5">{visitorsCheckedOut}</div>
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {visitors.map((v) => (
+                  <div key={v._id} className="py-3 flex flex-wrap justify-between items-center gap-2 text-sm">
+                    <div>
+                      <div className="font-semibold text-slate-900">{v.name} <span className="text-xs font-normal text-slate-500">({v.phone})</span></div>
+                      <div className="text-xs text-slate-500">Visiting {v.residentId?.name} · Purpose: {v.purpose || "General"}</div>
+                      <div className="text-xs text-slate-400 mt-0.5">
+                        In: {formatDateTime(v.inAt)}{v.outAt ? ` · Out: ${formatDateTime(v.outAt)}` : ""}
+                      </div>
+                    </div>
+                    {v.outAt ? (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Checked out
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => checkoutVisitor(v._id)}
+                        className="px-2.5 py-1 text-xs border border-slate-300 rounded-md hover:bg-slate-50 font-medium"
+                      >
+                        Mark Out
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {visitors.length === 0 && (
+                  <div className="py-6 text-center text-xs text-slate-400">No visitors logged yet.</div>
+                )}
+              </div>
             </div>
           </div>
         </div>

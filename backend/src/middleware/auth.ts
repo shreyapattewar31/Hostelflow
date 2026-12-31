@@ -97,7 +97,15 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
         return;
       }
       const isWrite = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
-      if (isWrite && ["suspended", "read_only", "cancelled"].includes(org.subscriptionStatus)) {
+      const isOwnerSubscriptionUpgrade =
+        req.auth.role === "owner" &&
+        org.subscriptionStatus === "read_only" &&
+        req.originalUrl.startsWith("/api/subscription");
+      if (
+        isWrite &&
+        !isOwnerSubscriptionUpgrade &&
+        ["suspended", "read_only", "cancelled"].includes(org.subscriptionStatus)
+      ) {
         res.status(403).json({
           error: `Organisation is ${org.subscriptionStatus.replace("_", " ")}. Data is preserved in read-only mode.`,
           code: "ORG_READ_ONLY",

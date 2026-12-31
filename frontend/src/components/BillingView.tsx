@@ -14,7 +14,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { apiFetch, formatDate, formatINR } from "@/lib/api";
+import { API_BASE, apiFetch, formatDate, formatINR, getToken, logApiError } from "@/lib/api";
 
 interface InvoiceRow {
   _id: string;
@@ -26,6 +26,7 @@ interface InvoiceRow {
   lateFeePaise: number;
   dueAt: string;
   status: string;
+  reversedReason?: string;
   residentId?: { _id: string; name: string; phone: string };
   hostelId?: { _id?: string; name: string; code?: string };
 }
@@ -171,7 +172,15 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
     description: "",
     amountRupees: "",
     billFile: "",
+    billFileName: "",
   });
+  const [billPreview, setBillPreview] = useState<{
+    expense: ExpenseRow;
+    url: string;
+    mime: string;
+    filename: string;
+  } | null>(null);
+  const [billLoadingId, setBillLoadingId] = useState<string | null>(null);
 
   // Electricity split modal (BIL-2)
   const [showSplit, setShowSplit] = useState(false);
@@ -185,10 +194,10 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
   const [settleTarget, setSettleTarget] = useState<DepositRow | null>(null);
   const [settlePreview, setSettlePreview] = useState<SettlementPreview | null>(null);
   const [settleForm, setSettleForm] = useState({
-    noticeGivenDays: "30",
-    electricityRupees: "0",
+    noticeGivenDays: "",
+    electricityRupees: "",
     damageRupees: "0",
-    inspectionNote: "Room inspected and cleared",
+    inspectionNote: "",
     settlementRef: "",
   });
 
@@ -208,7 +217,7 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
         setDeposits(d.deposits || []);
         setReminders(r.reminders || []);
       })
-      .catch(console.error);
+      .catch(logApiError);
   };
 
   const loadReport = async () => {
@@ -245,14 +254,35 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
     if (!hostelId) return setMsg("Please select a specific hostel first.");
     const period = new Date().toISOString().slice(0, 7);
     try {
-      const res = await apiFetch<{ createdCount: number; skippedCount: number; items: Array<unknown> }>("/invoices/generate", {
+      const res = await apiFetch<{
+        createdCount: number;
+        skippedCount: number;
+        items: Array<{ skipped?: boolean; reason?: string; residentName?: string }>;
+      }>("/invoices/generate", {
         method: "POST",
         body: JSON.stringify({ hostelId, period, preview }),
       });
+
+      const skippedItems = (res.items || []).filter((item) => item.skipped);
+      const uniqueReasons = Array.from(
+        new Set(skippedItems.map((item) => item.reason).filter(Boolean))
+      );
+      let skippedSummary = `${res.skippedCount} skipped`;
+      if (res.skippedCount > 0 && uniqueReasons.length === 1) {
+        skippedSummary = `${res.skippedCount} skipped: ${uniqueReasons[0]}`;
+      } else if (res.skippedCount > 0 && uniqueReasons.length > 1) {
+        skippedSummary = `${res.skippedCount} skipped (${uniqueReasons.join("; ")})`;
+      }
+
+      const newCount = (res.items || []).length - res.skippedCount;
       setMsg(
         preview
-          ? `Preview for ${period}: ${res.items.length - res.skippedCount} new invoice(s) would be generated (${res.skippedCount} already exist).`
-          : `Generated ${res.createdCount} invoice(s) for ${period} (${res.skippedCount} skipped as duplicate).`
+          ? `Preview for ${period}: ${newCount} new invoice(s) would be generated${
+              res.skippedCount > 0 ? ` (${skippedSummary})` : ""
+            }.`
+          : `Generated ${res.createdCount} invoice(s) for ${period}${
+              res.skippedCount > 0 ? ` (${skippedSummary})` : ""
+            }.`
       );
       if (!preview) load();
     } catch (err) {
@@ -381,7 +411,7 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
         }),
       });
       setShowExpense(false);
-      setExpForm({ category: "electricity", description: "", amountRupees: "", billFile: "" });
+      setExpForm({ category: "electricity", description: "", amountRupees: "", billFile: "", billFileName: "" });
       setMsg("Expense recorded!");
       load();
     } catch (err) {
@@ -391,17 +421,74 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
 
   const handleExpenseFileSelect = (file: File | null) => {
     if (!file) return;
-    if (file.size > 1_000_000) {
-      setMsg("Bill file must be under 1 MB or paste a cloud file URL.");
+    const allowedTypes = ["image/png", "image/jpeg", "image/jpg", "application/pdf"];
+    if (!allowedTypes.includes(file.type)) {
+      setMsg("Only PNG, JPG, JPEG, or PDF bill files are allowed.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setMsg("Bill file must be under 2 MB or paste a cloud file URL.");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
-        setExpForm((prev) => ({ ...prev, billFile: reader.result as string }));
+        setExpForm((prev) => ({
+          ...prev,
+          billFile: reader.result as string,
+          billFileName: file.name,
+        }));
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const closeBillPreview = () => {
+    if (billPreview?.url?.startsWith("blob:")) {
+      URL.revokeObjectURL(billPreview.url);
+    }
+    setBillPreview(null);
+  };
+
+  const handleViewBill = async (ex: ExpenseRow) => {
+    if (!ex.billFile) return;
+    setMsg("");
+    setBillLoadingId(ex._id);
+    try {
+      if (/^https?:\/\//i.test(ex.billFile)) {
+        const isPdf = /\.pdf(\?|$)/i.test(ex.billFile);
+        setBillPreview({
+          expense: ex,
+          url: ex.billFile,
+          mime: isPdf ? "application/pdf" : "image/png",
+          filename: `${ex.category}-bill.${isPdf ? "pdf" : "png"}`,
+        });
+        return;
+      }
+
+      const token = getToken();
+      const res = await fetch(`${API_BASE}/expenses/${ex._id}/bill`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || "Could not load bill attachment");
+      }
+      const blob = await res.blob();
+      const mime = blob.type || "application/octet-stream";
+      const ext = mime === "application/pdf" ? "pdf" : mime === "image/png" ? "png" : "jpg";
+      const blobUrl = URL.createObjectURL(blob);
+      setBillPreview({
+        expense: ex,
+        url: blobUrl,
+        mime,
+        filename: `${ex.category}-${ex._id.slice(-6)}.${ext}`,
+      });
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Failed to load bill attachment");
+    } finally {
+      setBillLoadingId(null);
+    }
   };
 
   const handleReverseExpense = async (ex: ExpenseRow) => {
@@ -423,26 +510,64 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
     residentId: string,
     opts?: { noticeGivenDays?: string; electricityRupees?: string; damageRupees?: string }
   ) => {
+    // Build query params only for explicitly provided values
+    // Empty/0 values allow backend to auto-populate from inspection
     const params = new URLSearchParams();
     const ng = opts?.noticeGivenDays ?? settleForm.noticeGivenDays;
     const el = opts?.electricityRupees ?? settleForm.electricityRupees;
     const dm = opts?.damageRupees ?? settleForm.damageRupees;
-    if (ng !== "") params.set("noticeGivenDays", ng);
-    if (el !== "") params.set("electricityRupees", el);
-    if (dm !== "") params.set("damageRupees", dm);
-    const data = await apiFetch<SettlementPreview>(`/residents/${residentId}/settlement-preview?${params.toString()}`);
+    
+    // Only add notice days if explicitly set (non-empty)
+    if (ng) {
+      params.set("noticeGivenDays", ng);
+    }
+    
+    // Only add electricity if user explicitly entered a non-zero value
+    const electricityNum = Number(el || 0);
+    if (electricityNum > 0) {
+      params.set("electricityRupees", el);
+    }
+    
+    // Only add damage if user explicitly entered a non-zero value
+    // This allows backend to auto-populate from inspection record
+    const damageNum = Number(dm || 0);
+    if (damageNum > 0) {
+      params.set("damageRupees", dm);
+    }
+    
+    const data = await apiFetch<SettlementPreview & { 
+      inspectionDamagePaise?: number;
+      inspectionNote?: string;
+      noticeGivenDays?: number;
+    }>(`/residents/${residentId}/settlement-preview?${params.toString()}`);
     setSettlePreview(data);
+    
+    // Auto-populate form fields from inspection record on first load
+    if (settleForm.noticeGivenDays === "" && data.noticeGivenDays !== undefined) {
+      setSettleForm(f => ({ ...f, noticeGivenDays: (data.noticeGivenDays || 0).toString() }));
+    }
+    if (settleForm.damageRupees === "0" && data.inspectionDamagePaise) {
+      const damageRupees = Math.round(data.inspectionDamagePaise / 100);
+      setSettleForm(f => ({ ...f, damageRupees: damageRupees.toString() }));
+    }
+    if (settleForm.inspectionNote === "" && data.inspectionNote) {
+      setSettleForm(f => ({ ...f, inspectionNote: data.inspectionNote || "" }));
+    }
+    if (settleForm.electricityRupees === "") {
+      setSettleForm(f => ({ ...f, electricityRupees: "0" }));
+    }
   };
 
   const openSettleModal = async (dep: DepositRow) => {
     if (!dep.residentId?._id) return;
     setSettleTarget(dep);
     setSettlePreview(null);
+    // Initialize with empty values to trigger auto-population
     const defaults = {
-      noticeGivenDays: "30",
-      electricityRupees: "0",
+      noticeGivenDays: "",
+      electricityRupees: "",
       damageRupees: "0",
-      inspectionNote: "Room inspected and cleared",
+      inspectionNote: "",
       settlementRef: "",
     };
     setSettleForm(defaults);
@@ -638,11 +763,16 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
             <tbody className="divide-y divide-slate-100">
               {invoices.map((inv) => {
                 const due = inv.totalPaise + inv.lateFeePaise - inv.paidPaise;
+                const isReversed = inv.status === "reversed";
+                const isActionable = !isReversed && inv.status !== "paid" && inv.status !== "waived" && due > 0;
                 return (
-                  <tr key={inv._id}>
+                  <tr key={inv._id} className={isReversed ? "opacity-60 bg-slate-50/50" : ""}>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900">{inv.invoiceNumber}</div>
                       <div className="text-xs text-slate-500">{inv.period} · {inv.type}</div>
+                      {isReversed && inv.reversedReason && (
+                        <div className="text-[10px] text-slate-500 mt-0.5 max-w-[260px]">{inv.reversedReason}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs font-medium">{inv.residentId?.name || "—"}</td>
                     <td className="px-4 py-3 text-xs">
@@ -653,13 +783,19 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
                     <td className="px-4 py-3 text-xs text-slate-500">{formatDate(inv.dueAt)}</td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${
-                        inv.status === "paid" ? "bg-emerald-50 text-emerald-700" : inv.status === "partial" ? "bg-amber-50 text-amber-700" : "bg-rose-50 text-rose-700"
+                        inv.status === "paid"
+                          ? "bg-emerald-50 text-emerald-700"
+                          : inv.status === "partial"
+                          ? "bg-amber-50 text-amber-700"
+                          : inv.status === "reversed"
+                          ? "bg-slate-100 text-slate-600 border border-slate-200"
+                          : "bg-rose-50 text-rose-700"
                       }`}>
                         {inv.status}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                      {canEdit && due > 0 && (
+                      {canEdit && isActionable && (
                         <>
                           <button
                             onClick={() => {
@@ -764,14 +900,15 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
                   </td>
                   <td className="px-4 py-3 text-xs">
                     {ex.billFile ? (
-                      <a
-                        href={ex.billFile}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium"
+                      <button
+                        type="button"
+                        onClick={() => handleViewBill(ex)}
+                        disabled={billLoadingId === ex._id}
+                        className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium disabled:opacity-50"
                       >
-                        <Paperclip className="w-3 h-3" /> View Bill
-                      </a>
+                        <Paperclip className="w-3 h-3" />{" "}
+                        {billLoadingId === ex._id ? "Loading..." : "View Bill"}
+                      </button>
                     ) : (
                       <span className="text-slate-400">—</span>
                     )}
@@ -904,10 +1041,16 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
                   <td className="px-4 py-3 text-xs uppercase">{rem.channel}</td>
                   <td className="px-4 py-3 text-xs text-slate-500">{formatDate(rem.sentAt || rem.scheduledFor || rem.createdAt || "")}</td>
                   <td className="px-4 py-3">
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${
-                      rem.status === "sent" ? "bg-emerald-50 text-emerald-700" : rem.status === "failed" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                      rem.status === "sent"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : rem.status === "queued_mock"
+                        ? "bg-sky-50 text-sky-700 border border-sky-200"
+                        : rem.status === "failed"
+                        ? "bg-rose-50 text-rose-700"
+                        : "bg-amber-50 text-amber-700"
                     }`}>
-                      {rem.status}
+                      {rem.status === "queued_mock" ? "Queued (Mock)" : rem.status.charAt(0).toUpperCase() + rem.status.slice(1)}
                     </span>
                   </td>
                 </tr>
@@ -1181,18 +1324,25 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
               <input required placeholder="Description" className="w-full px-3 py-2 border rounded-lg text-sm" value={expForm.description} onChange={(e) => setExpForm({ ...expForm, description: e.target.value })} />
               <input type="number" required placeholder="Amount (₹)" className="w-full px-3 py-2 border rounded-lg text-sm" value={expForm.amountRupees} onChange={(e) => setExpForm({ ...expForm, amountRupees: e.target.value })} />
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-medium text-slate-600">Bill Photo / Receipt (optional)</label>
+                <label className="block text-[11px] font-medium text-slate-600">
+                  Bill Photo / Receipt (PNG, JPG, JPEG, PDF — max 2 MB, optional)
+                </label>
                 <input
                   type="file"
-                  accept="image/*,application/pdf"
+                  accept="image/png,image/jpeg,application/pdf"
                   onChange={(e) => handleExpenseFileSelect(e.target.files?.[0] || null)}
                   className="w-full text-xs text-slate-600"
                 />
+                {expForm.billFileName && (
+                  <div className="text-[11px] text-emerald-700 font-medium">
+                    Attached: {expForm.billFileName}
+                  </div>
+                )}
                 <input
                   placeholder="Or paste bill URL"
                   className="w-full px-3 py-1.5 border rounded-lg text-xs"
                   value={expForm.billFile.startsWith("data:") ? "" : expForm.billFile}
-                  onChange={(e) => setExpForm({ ...expForm, billFile: e.target.value })}
+                  onChange={(e) => setExpForm({ ...expForm, billFile: e.target.value, billFileName: "" })}
                 />
               </div>
               <div className="flex justify-end gap-2">
@@ -1232,6 +1382,65 @@ export function BillingView({ hostelId, canEdit }: { hostelId: string; canEdit: 
               <button onClick={() => setReceipt(null)} className="px-4 py-2 text-xs border rounded-lg">Close</button>
               <button onClick={() => window.print()} className="px-4 py-2 text-xs bg-indigo-600 text-white rounded-lg font-semibold inline-flex items-center gap-1">
                 <Printer className="w-3.5 h-3.5" /> Print / Save PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bill Preview Modal (BIL-7) */}
+      {billPreview && (
+        <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-bold text-slate-900 text-sm truncate">
+                  Bill Attachment — {billPreview.expense.description}
+                </h3>
+                <p className="text-[11px] text-slate-500 capitalize">
+                  {billPreview.expense.category} · {formatINR(billPreview.expense.amountPaise)} · {formatDate(billPreview.expense.date)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeBillPreview}
+                aria-label="Close bill preview"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto bg-slate-100 p-4 flex items-center justify-center min-h-[300px]">
+              {billPreview.mime === "application/pdf" ? (
+                <iframe
+                  src={billPreview.url}
+                  title="Expense Bill PDF"
+                  className="w-full h-[65vh] rounded border border-slate-200 bg-white"
+                />
+              ) : (
+                <img
+                  src={billPreview.url}
+                  alt={`Bill for ${billPreview.expense.description}`}
+                  className="max-w-full max-h-[65vh] rounded shadow-sm object-contain bg-white"
+                />
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 flex flex-wrap justify-end gap-2 bg-white">
+              <a
+                href={billPreview.url}
+                download={billPreview.filename}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg"
+              >
+                <Download className="w-3.5 h-3.5" /> Download
+              </a>
+              <button
+                type="button"
+                onClick={closeBillPreview}
+                className="px-4 py-2 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-50"
+              >
+                Close
               </button>
             </div>
           </div>

@@ -80,12 +80,19 @@ export async function apiFetch<T = Record<string, unknown>>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const isAuthAction =
+      path.startsWith("/auth/") && path !== "/auth/me";
     if (
       res.status === 401 &&
       typeof window !== "undefined" &&
-      (data.code === "ACCOUNT_DEACTIVATED" || data.code === "SESSION_REVOKED")
+      !isAuthAction
     ) {
-      window.dispatchEvent(new CustomEvent("hms:session-invalid", { detail: data.error }));
+      clearSession();
+      window.dispatchEvent(
+        new CustomEvent("hms:session-invalid", {
+          detail: data.error || "Your session has expired. Please sign in again.",
+        })
+      );
     }
     const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
       status?: number;
@@ -96,6 +103,12 @@ export async function apiFetch<T = Record<string, unknown>>(
     throw err;
   }
   return data as T;
+}
+
+export function logApiError(err: unknown): void {
+  const status = (err as { status?: number } | null)?.status;
+  if (status === 401) return; // Handled cleanly by hms:session-invalid redirect
+  console.error(err);
 }
 
 export function formatINR(paise: number | undefined | null): string {
@@ -123,7 +136,24 @@ export function formatDateTime(d?: string | Date): string {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: true,
   });
+}
+
+export function formatTime12Hour(hhmm?: string): string {
+  if (!hhmm) return "—";
+  const [hStr, mStr] = hhmm.split(":");
+  const h24 = Number.parseInt(hStr ?? "", 10);
+  const m = Number.parseInt(mStr ?? "0", 10);
+  if (!Number.isFinite(h24) || !Number.isFinite(m)) return hhmm;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, "0")} ${period}`;
+}
+
+export function formatHour12Hour(hour: number): string {
+  const safe = ((Math.floor(hour) % 24) + 24) % 24;
+  return formatTime12Hour(`${String(safe).padStart(2, "0")}:00`);
 }
 
 export function exportToCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {

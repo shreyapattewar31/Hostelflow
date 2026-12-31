@@ -369,7 +369,7 @@ describe("Accountant Dashboard & Financial Workflows Verification", () => {
   });
 
   it("BIL-1: previews and generates monthly invoices without duplicates", async () => {
-    const period = "2026-02";
+    const period = "2027-02";
     const preview = await api("/api/invoices/generate", {
       method: "POST",
       token: accountantToken,

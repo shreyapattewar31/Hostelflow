@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Wallet,
 } from "lucide-react";
-import { apiFetch, formatDateTime, formatINR } from "@/lib/api";
+import { apiFetch, formatDateTime, formatINR, logApiError } from "@/lib/api";
 
 interface DashboardData {
   occupancy: {
@@ -63,7 +63,7 @@ export function OverviewView({ hostelId, onNavigate }: { hostelId: string; onNav
     const q = hostelId ? `?hostelId=${hostelId}` : "";
     apiFetch<DashboardData>(`/dashboard${q}`)
       .then(setData)
-      .catch(console.error)
+      .catch(logApiError)
       .finally(() => setLoading(false));
   }, [hostelId]);
 

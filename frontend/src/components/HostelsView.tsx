@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Building2, Edit3, Plus, Trash2, X, AlertTriangle, CheckCircle2 } from "lucide-react";
-import { apiFetch, formatINR } from "@/lib/api";
+import { apiFetch, formatINR, formatTime12Hour } from "@/lib/api";
+import { TimePicker12Hour } from "./TimePicker12Hour";
 
 interface BedStats {
   totalBeds: number;
@@ -50,11 +51,13 @@ export function HostelsView({
   isReadOnly,
   hostelLimit,
   onHostelsChanged,
+  onUpgradeClick,
 }: {
   isOwner: boolean;
   isReadOnly: boolean;
   hostelLimit?: number;
   onHostelsChanged?: () => void;
+  onUpgradeClick?: () => void;
 }) {
   const [hostels, setHostels] = useState<HostelRow[]>([]);
   const [planUsage, setPlanUsage] = useState<PlanUsage | null>(null);
@@ -252,9 +255,22 @@ export function HostelsView({
       </div>
 
       {atHostelLimit && isOwner && (
-        <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg text-xs flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-          You have reached your plan limit of {hostelLimit} hostel(s). Upgrade your subscription to add more hostels.
+        <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              You have reached your plan limit of {hostelLimit} hostel(s). Upgrade your subscription to add more hostels.
+            </span>
+          </div>
+          {onUpgradeClick && (
+            <button
+              type="button"
+              onClick={onUpgradeClick}
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition whitespace-nowrap"
+            >
+              Upgrade Plan
+            </button>
+          )}
         </div>
       )}
 
@@ -295,7 +311,7 @@ export function HostelsView({
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 mt-1">
-                        {h.address}, {h.city} · <span className="capitalize">{h.type}</span> · Curfew {h.curfewTime}
+                        {h.address}, {h.city} · <span className="capitalize">{h.type}</span> · Curfew {formatTime12Hour(h.curfewTime)}
                       </p>
                     </div>
                     {canManage && (
@@ -373,7 +389,7 @@ export function HostelsView({
                 <label className="text-xs font-medium text-slate-700">Address *</label>
                 <input required className="w-full mt-1 px-3 py-2 border rounded-lg text-sm" value={createForm.address} onChange={(e) => setCreateForm({ ...createForm, address: e.target.value })} />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-xs font-medium text-slate-700">City *</label>
                   <input required className="w-full mt-1 px-3 py-2 border rounded-lg text-sm" value={createForm.city} onChange={(e) => setCreateForm({ ...createForm, city: e.target.value })} />
@@ -386,10 +402,14 @@ export function HostelsView({
                     <option value="girls">Girls</option>
                   </select>
                 </div>
-                <div>
-                  <label className="text-xs font-medium text-slate-700">Curfew</label>
-                  <input type="time" required className="w-full mt-1 px-2 py-2 border rounded-lg text-sm" value={createForm.curfewTime} onChange={(e) => setCreateForm({ ...createForm, curfewTime: e.target.value })} />
-                </div>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-700">Curfew Time (AM / PM)</label>
+                <TimePicker12Hour
+                  className="mt-1"
+                  value={createForm.curfewTime}
+                  onChange={(next) => setCreateForm({ ...createForm, curfewTime: next })}
+                />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 text-xs border rounded-lg">Cancel</button>
@@ -419,7 +439,7 @@ export function HostelsView({
                 <label className="text-xs font-medium text-slate-700">Address *</label>
                 <input required className="w-full mt-1 px-3 py-2 border rounded-lg text-sm" value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-xs font-medium text-slate-700">City *</label>
                   <input required className="w-full mt-1 px-3 py-2 border rounded-lg text-sm" value={editForm.city} onChange={(e) => setEditForm({ ...editForm, city: e.target.value })} />
@@ -432,10 +452,14 @@ export function HostelsView({
                     <option value="girls">Girls</option>
                   </select>
                 </div>
-                <div>
-                  <label className="text-xs font-medium text-slate-700">Curfew</label>
-                  <input type="time" required className="w-full mt-1 px-2 py-2 border rounded-lg text-sm" value={editForm.curfewTime} onChange={(e) => setEditForm({ ...editForm, curfewTime: e.target.value })} />
-                </div>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-700">Curfew Time (AM / PM)</label>
+                <TimePicker12Hour
+                  className="mt-1"
+                  value={editForm.curfewTime}
+                  onChange={(next) => setEditForm({ ...editForm, curfewTime: next })}
+                />
               </div>
               <div className="border-t pt-3 text-xs font-semibold text-slate-600 uppercase">Billing Rules</div>
               <div className="grid grid-cols-3 gap-2">

@@ -15,6 +15,7 @@ import operationsRoutes from "./routes/operations";
 import publicRoutes from "./routes/public";
 import { router as staffRouter, publicRouter as staffPublicRouter } from "./routes/staff";
 import { router as superAdminRouter, publicRouter as superAdminPublicRouter } from "./routes/super_admin_auth";
+import subscriptionRoutes from "./routes/subscription";
 
 export function createApp() {
   const app = express();
@@ -66,6 +67,7 @@ export function createApp() {
   // Mount signed payment webhook and public staff invite acceptance BEFORE authenticated /api routers
   app.post("/api/payments/razorpay-webhook", razorpayWebhookHandler);
   app.use("/api", staffPublicRouter);
+  app.use("/api/subscription", subscriptionRoutes);
   app.use("/api", propertyRoutes);
   app.use("/api", staffRouter);
   app.use("/api", residentsRoutes);

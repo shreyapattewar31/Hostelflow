@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Calculator, ExternalLink, History, LogOut, Plus, Upload, UserPlus, X } from "lucide-react";
-import { apiFetch, formatDate, formatINR } from "@/lib/api";
+import { apiFetch, formatDate, formatINR, logApiError } from "@/lib/api";
 
 interface ResidentRow {
   _id: string;
@@ -136,7 +136,7 @@ export function ResidentsView({
   const [settleTarget, setSettleTarget] = useState<ResidentRow | null>(null);
   const [inspectTarget, setInspectTarget] = useState<ResidentRow | null>(null);
   const [inspectForm, setInspectForm] = useState({ damageRupees: "0", inspectionNote: "Room inspected" });
-  const [settleForm, setSettleForm] = useState({ noticeGivenDays: "20", electricityRupees: "640", damageRupees: "1200", inspectionNote: "Room inspected" });
+  const [settleForm, setSettleForm] = useState({ noticeGivenDays: "", electricityRupees: "", damageRupees: "0", inspectionNote: "" });
   const [preview, setPreview] = useState<Record<string, number> | null>(null);
   const [checkInForm, setCheckInForm] = useState(EMPTY_CHECKIN);
 
@@ -180,7 +180,7 @@ export function ResidentsView({
         );
         setVacantBeds(vb);
       })
-      .catch(console.error);
+      .catch(logApiError);
   };
 
   useEffect(() => {
@@ -194,10 +194,55 @@ export function ResidentsView({
 
   const loadSettlementPreview = async (r: ResidentRow, formState = settleForm) => {
     try {
-      const data = await apiFetch<{ calculation: Record<string, number> }>(
-        `/residents/${r._id}/settlement-preview?noticeGivenDays=${formState.noticeGivenDays}&electricityRupees=${formState.electricityRupees}&damageRupees=${formState.damageRupees}`
-      );
+      // Build query params only for non-empty values
+      // Empty values allow backend to use defaults/auto-populate from inspection
+      const params = new URLSearchParams();
+      
+      // Only add notice days if explicitly set (non-empty)
+      if (formState.noticeGivenDays) {
+        params.set("noticeGivenDays", formState.noticeGivenDays);
+      }
+      
+      // Only add electricity if user explicitly entered a non-zero value
+      const electricityNum = Number(formState.electricityRupees || 0);
+      if (electricityNum > 0) {
+        params.set("electricityRupees", formState.electricityRupees);
+      }
+      
+      // Only add damage if user explicitly entered a non-zero value
+      // This allows backend to auto-populate from inspection record
+      const damageNum = Number(formState.damageRupees || 0);
+      if (damageNum > 0) {
+        params.set("damageRupees", formState.damageRupees);
+      }
+      
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      const data = await apiFetch<{
+        calculation: Record<string, number>;
+        inspectionDamagePaise?: number;
+        inspectionNote?: string;
+        noticeGivenDays?: number;
+      }>(`/residents/${r._id}/settlement-preview${qs}`);
+      
       setPreview(data.calculation);
+      
+      // Auto-populate empty fields from preview data on first load
+      if (formState.noticeGivenDays === "") {
+        setSettleForm(f => ({ 
+          ...f, 
+          noticeGivenDays: (data.noticeGivenDays || 0).toString() 
+        }));
+      }
+      if (formState.damageRupees === "0" && data.inspectionDamagePaise) {
+        const damageRupees = Math.round(data.inspectionDamagePaise / 100);
+        setSettleForm(f => ({ ...f, damageRupees: damageRupees.toString() }));
+      }
+      if (formState.inspectionNote === "" && data.inspectionNote) {
+        setSettleForm(f => ({ ...f, inspectionNote: data.inspectionNote || "" }));
+      }
+      if (formState.electricityRupees === "") {
+        setSettleForm(f => ({ ...f, electricityRupees: "0" }));
+      }
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "Preview failed");
     }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Bell, Download, Edit2, Plus, Printer, Utensils, X, Copy, Calendar } from "lucide-react";
-import { apiFetch, exportToCsv, formatDateTime } from "@/lib/api";
+import { apiFetch, exportToCsv, formatDate, formatDateTime, formatHour12Hour } from "@/lib/api";
 
 interface MenuDay {
   day: string;
@@ -22,7 +22,31 @@ interface MealOptOutData {
   _id: string;
   date: string;
   meal: "breakfast" | "lunch" | "dinner";
-  residentId?: { _id: string; name: string };
+  residentId?: { _id: string; name: string } | string;
+}
+
+interface MealSummaryResident {
+  _id: string;
+  name: string;
+  phone: string;
+  hostelName: string;
+  hostelCode: string;
+  roomNumber: string;
+  bedLabel: string;
+  status: string;
+  breakfast: "expected" | "opted_out";
+  lunch: "expected" | "opted_out";
+  dinner: "expected" | "opted_out";
+}
+
+interface MealSummaryData {
+  date: string;
+  mealFilter: "all" | "breakfast" | "lunch" | "dinner";
+  cutoffHour: number;
+  totalEligibleResidents: number;
+  optOutCounts: { breakfast: number; lunch: number; dinner: number };
+  expectedCounts: { breakfast: number; lunch: number; dinner: number };
+  residents: MealSummaryResident[];
 }
 
 export function CommunityView({
@@ -38,6 +62,12 @@ export function CommunityView({
   const [notices, setNotices] = useState<Array<{ _id: string; title: string; body: string; audienceType: string; audienceValue?: string; readBy: Array<unknown>; createdAt: string }>>([]);
   const [currentMenu, setCurrentMenu] = useState<WeeklyMenuData | null>(null);
   const [optOuts, setOptOuts] = useState<MealOptOutData[]>([]);
+  const [summaryDate, setSummaryDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  const [summaryMeal, setSummaryMeal] = useState<"all" | "breakfast" | "lunch" | "dinner">("all");
+  const [mealSummary, setMealSummary] = useState<MealSummaryData | null>(null);
   const [showMenuForm, setShowMenuForm] = useState(false);
   const [editingMenu, setEditingMenu] = useState<WeeklyMenuData | null>(null);
   const [noticeForm, setNoticeForm] = useState({ title: "", body: "", audienceType: "hostel", audienceValue: "" });
@@ -57,6 +87,17 @@ export function CommunityView({
     return days.map((day) => ({ day, breakfast: "", lunch: "", dinner: "" }));
   }
 
+  const loadSummary = (dateVal = summaryDate, mealVal = summaryMeal) => {
+    if (!canEdit) return;
+    const params = new URLSearchParams();
+    if (hostelId) params.set("hostelId", hostelId);
+    if (dateVal) params.set("date", dateVal);
+    if (mealVal && mealVal !== "all") params.set("meal", mealVal);
+    apiFetch<MealSummaryData>(`/menu/summary?${params.toString()}`)
+      .then((d) => setMealSummary(d))
+      .catch(() => setMealSummary(null));
+  };
+
   const load = () => {
     const q = hostelId ? `?hostelId=${hostelId}` : "";
     apiFetch<{ notices: typeof notices }>(`/notices${q}`).then((d) => setNotices(d.notices || [])).catch(() => {});
@@ -66,12 +107,19 @@ export function CommunityView({
         setOptOuts(d.optOuts || []);
       })
       .catch(() => {});
+    loadSummary();
   };
 
   useEffect(() => {
     setMsg("");
     load();
   }, [hostelId]);
+
+  useEffect(() => {
+    if (subTab === "menu" && canEdit) {
+      loadSummary(summaryDate, summaryMeal);
+    }
+  }, [summaryDate, summaryMeal, subTab, hostelId]);
 
   useEffect(() => {
     setMsg("");
@@ -133,7 +181,19 @@ export function CommunityView({
 
   const exportResidentsCsv = async () => {
     const q = hostelId ? `?hostelId=${hostelId}` : "";
-    const d = await apiFetch<{ residents: Array<{ name: string; phone: string; status: string; depositHeldPaise: number; openDuesPaise: number }> }>(`/residents${q}`);
+    const d = await apiFetch<{
+      residents: Array<{
+        name: string;
+        phone: string;
+        status: string;
+        joinedAt?: string;
+        hostelId?: { name?: string; code?: string };
+        currentRoomId?: { number?: string; floor?: number };
+        currentBedId?: { label?: string };
+        depositHeldPaise: number;
+        openDuesPaise: number;
+      }>;
+    }>(`/residents${q}`);
     if (canViewFinanceReports) {
       exportToCsv(
         "hostel-residents-report.csv",
@@ -141,10 +201,22 @@ export function CommunityView({
         d.residents.map((r) => [r.name, r.phone, r.status, r.depositHeldPaise / 100, r.openDuesPaise / 100])
       );
     } else {
+      const operationalResidents = d.residents.filter(
+        (r) => r.status === "active" || r.status === "on_notice"
+      );
       exportToCsv(
         "hostel-residents-operational-report.csv",
-        ["Name", "Phone", "Status"],
-        d.residents.map((r) => [r.name, r.phone, r.status])
+        ["Name", "Phone", "Status", "Hostel Name", "Floor", "Room Number", "Bed Number", "Joining Date"],
+        operationalResidents.map((r) => [
+          r.name,
+          r.phone,
+          r.status,
+          r.hostelId?.name || "—",
+          r.currentRoomId?.floor !== undefined ? r.currentRoomId.floor : "—",
+          r.currentRoomId?.number || "—",
+          r.currentBedId?.label || "—",
+          formatDate(r.joinedAt),
+        ])
       );
     }
   };
@@ -269,27 +341,43 @@ export function CommunityView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {currentMenu.days.map((d) => {
-                    const dateStr = new Date(currentMenu.weekStart);
-                    const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-                    const dayIdx = dayNames.indexOf(d.day);
-                    if (dayIdx >= 0) dateStr.setDate(dateStr.getDate() + dayIdx);
+                  {currentMenu.days.map((d, fallbackIdx) => {
+                    const dayKey = d.day.trim().toLowerCase().slice(0, 3);
+                    const shortDays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+                    const resolvedIdx = shortDays.indexOf(dayKey);
+                    const dayIdx = resolvedIdx >= 0 ? resolvedIdx : fallbackIdx;
+                    const dateObj = new Date(`${currentMenu.weekStart}T00:00:00`);
+                    dateObj.setDate(dateObj.getDate() + dayIdx);
+                    const dayDateStr = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, "0")}-${String(dateObj.getDate()).padStart(2, "0")}`;
 
                     const optOutCounts = {
-                      breakfast: optOuts.filter((o) => o.date === dateStr.toISOString().split("T")[0] && o.meal === "breakfast").length,
-                      lunch: optOuts.filter((o) => o.date === dateStr.toISOString().split("T")[0] && o.meal === "lunch").length,
-                      dinner: optOuts.filter((o) => o.date === dateStr.toISOString().split("T")[0] && o.meal === "dinner").length,
+                      breakfast: optOuts.filter((o) => o.date === dayDateStr && o.meal === "breakfast").length,
+                      lunch: optOuts.filter((o) => o.date === dayDateStr && o.meal === "lunch").length,
+                      dinner: optOuts.filter((o) => o.date === dayDateStr && o.meal === "dinner").length,
                     };
 
                     return (
-                      <tr key={d.day}>
-                        <td className="px-4 py-3 font-bold text-indigo-700">{d.day}</td>
+                      <tr key={d.day} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-indigo-700">{d.day}</div>
+                          <div className="text-[11px] text-slate-400">{dayDateStr}</div>
+                        </td>
                         <td className="px-4 py-3 text-xs">{d.breakfast || "—"}</td>
                         <td className="px-4 py-3 text-xs">{d.lunch || "—"}</td>
                         <td className="px-4 py-3 text-xs">{d.dinner || "—"}</td>
                         {canEdit && (
-                          <td className="px-4 py-3 text-right text-xs text-slate-500">
-                            B:{optOutCounts.breakfast} L:{optOutCounts.lunch} D:{optOutCounts.dinner}
+                          <td className="px-4 py-3 text-right">
+                            <div className="flex flex-wrap justify-end gap-1.5 text-[11px] font-medium">
+                              <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                Breakfast: {optOutCounts.breakfast} opt-out
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                                Lunch: {optOutCounts.lunch} opt-out
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-800 border border-purple-200">
+                                Dinner: {optOutCounts.dinner} opt-out
+                              </span>
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -305,6 +393,165 @@ export function CommunityView({
               <p className="text-xs text-slate-500 mt-1">
                 {canEdit ? "Click 'Create Menu' to add meals for the week." : "Check back when management publishes the menu."}
               </p>
+            </div>
+          )}
+
+          {/* Date-wise Meal Attendance & Opt-Out Summary (Owner & Warden) */}
+          {canEdit && (
+            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Meal Attendance & Opt-Out Summary
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Live mess headcount for eligible active &amp; on-notice residents (Cutoff:{" "}
+                    <strong>{formatHour12Hour(mealSummary?.cutoffHour ?? 20)}</strong> evening prior)
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    aria-label="Filter by date"
+                    className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
+                    value={summaryDate}
+                    onChange={(e) => setSummaryDate(e.target.value)}
+                  />
+                  <select
+                    aria-label="Filter by meal"
+                    className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-medium"
+                    value={summaryMeal}
+                    onChange={(e) => setSummaryMeal(e.target.value as "all" | "breakfast" | "lunch" | "dinner")}
+                  >
+                    <option value="all">All Meals</option>
+                    <option value="breakfast">Breakfast</option>
+                    <option value="lunch">Lunch</option>
+                    <option value="dinner">Dinner</option>
+                  </select>
+                </div>
+              </div>
+
+              {mealSummary && (
+                <>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-[11px] font-semibold uppercase text-slate-500">Eligible Mess Residents</div>
+                      <div className="text-2xl font-bold text-slate-900 mt-1">{mealSummary.totalEligibleResidents}</div>
+                    </div>
+                    <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200">
+                      <div className="text-[11px] font-semibold uppercase text-amber-700">Breakfast</div>
+                      <div className="text-2xl font-bold text-amber-900 mt-1">
+                        {mealSummary.expectedCounts.breakfast}{" "}
+                        <span className="text-xs font-medium text-amber-700">expected</span>
+                      </div>
+                      <div className="text-[11px] text-amber-700 mt-0.5">
+                        {mealSummary.optOutCounts.breakfast} opted out
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-lg bg-sky-50 border border-sky-200">
+                      <div className="text-[11px] font-semibold uppercase text-sky-700">Lunch</div>
+                      <div className="text-2xl font-bold text-sky-900 mt-1">
+                        {mealSummary.expectedCounts.lunch}{" "}
+                        <span className="text-xs font-medium text-sky-700">expected</span>
+                      </div>
+                      <div className="text-[11px] text-sky-700 mt-0.5">
+                        {mealSummary.optOutCounts.lunch} opted out
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-lg bg-purple-50 border border-purple-200">
+                      <div className="text-[11px] font-semibold uppercase text-purple-700">Dinner</div>
+                      <div className="text-2xl font-bold text-purple-900 mt-1">
+                        {mealSummary.expectedCounts.dinner}{" "}
+                        <span className="text-xs font-medium text-purple-700">expected</span>
+                      </div>
+                      <div className="text-[11px] text-purple-700 mt-0.5">
+                        {mealSummary.optOutCounts.dinner} opted out
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
+                        <tr>
+                          <th className="text-left px-4 py-2.5">Resident</th>
+                          <th className="text-left px-4 py-2.5">Room / Bed</th>
+                          {(summaryMeal === "all" || summaryMeal === "breakfast") && (
+                            <th className="text-center px-4 py-2.5">Breakfast</th>
+                          )}
+                          {(summaryMeal === "all" || summaryMeal === "lunch") && (
+                            <th className="text-center px-4 py-2.5">Lunch</th>
+                          )}
+                          {(summaryMeal === "all" || summaryMeal === "dinner") && (
+                            <th className="text-center px-4 py-2.5">Dinner</th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {mealSummary.residents.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                              No mess-enrolled residents found for the selected hostel.
+                            </td>
+                          </tr>
+                        ) : (
+                          mealSummary.residents.map((r) => (
+                            <tr key={r._id} className="hover:bg-slate-50/60">
+                              <td className="px-4 py-2.5">
+                                <div className="font-semibold text-slate-900">{r.name}</div>
+                                <div className="text-[11px] text-slate-500">{r.phone}</div>
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-700">
+                                Room {r.roomNumber} / Bed {r.bedLabel}
+                                {r.hostelCode ? <span className="ml-1.5 text-[10px] text-slate-400">({r.hostelCode})</span> : null}
+                              </td>
+                              {(summaryMeal === "all" || summaryMeal === "breakfast") && (
+                                <td className="px-4 py-2.5 text-center">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                      r.breakfast === "opted_out"
+                                        ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                        : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    }`}
+                                  >
+                                    {r.breakfast === "opted_out" ? "Opted Out" : "Expected"}
+                                  </span>
+                                </td>
+                              )}
+                              {(summaryMeal === "all" || summaryMeal === "lunch") && (
+                                <td className="px-4 py-2.5 text-center">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                      r.lunch === "opted_out"
+                                        ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                        : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    }`}
+                                  >
+                                    {r.lunch === "opted_out" ? "Opted Out" : "Expected"}
+                                  </span>
+                                </td>
+                              )}
+                              {(summaryMeal === "all" || summaryMeal === "dinner") && (
+                                <td className="px-4 py-2.5 text-center">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                      r.dinner === "opted_out"
+                                        ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                        : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    }`}
+                                  >
+                                    {r.dinner === "opted_out" ? "Opted Out" : "Expected"}
+                                  </span>
+                                </td>
+                              )}
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

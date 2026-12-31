@@ -11,7 +11,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { apiFetch, formatDateTime, formatINR } from "@/lib/api";
+import { apiFetch, formatDateTime, formatINR, logApiError } from "@/lib/api";
 
 interface DashboardData {
   occupancy: {
@@ -72,7 +72,7 @@ export function StaffDashboardView({
     const q = hostelId ? `?hostelId=${hostelId}` : "";
     apiFetch<DashboardData>(`/dashboard${q}`)
       .then(setData)
-      .catch(console.error)
+      .catch(logApiError)
       .finally(() => setLoading(false));
   }, [hostelId]);
 

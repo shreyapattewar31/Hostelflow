@@ -724,28 +724,43 @@ router.get(
 
     const hostelSettings = (resident.hostelId as unknown as { billingSettings?: { noticePeriodDays?: number } })?.billingSettings;
     const noticePeriodDays = hostelSettings?.noticePeriodDays ?? 30;
-    const moveOutDate = req.query.moveOutDate ? new Date(String(req.query.moveOutDate)) : resident.intendedMoveOutAt || new Date();
-    const noticeGivenDate = resident.noticeGivenAt || new Date();
-    const noticeGivenDays = Math.max(
-      0,
-      Math.round((moveOutDate.getTime() - noticeGivenDate.getTime()) / 86400000)
-    );
+    
+    // Use query param moveOutDate if provided, otherwise use intended move-out date, otherwise today
+    const moveOutDate = req.query.moveOutDate 
+      ? new Date(String(req.query.moveOutDate))
+      : resident.intendedMoveOutAt || new Date();
+    
+    // If noticeGivenDays is explicitly provided in query, use it; otherwise calculate from actual dates
+    let noticeGivenDays: number;
+    if (req.query.noticeGivenDays !== undefined) {
+      noticeGivenDays = Number(req.query.noticeGivenDays);
+    } else {
+      const noticeGivenDate = resident.noticeGivenAt || new Date();
+      noticeGivenDays = Math.max(
+        0,
+        Math.round((moveOutDate.getTime() - noticeGivenDate.getTime()) / 86400000)
+      );
+    }
 
     const unpaidInvoicesPaise = openInvoices.reduce(
       (s, inv) => s + Math.max(0, inv.totalPaise + inv.lateFeePaise - inv.paidPaise),
       0
     );
+    
+    // Auto-populate electricity from query param or default to 0
     const unpaidElectricityPaise = req.query.electricityRupees
       ? rupeesToPaise(Number(req.query.electricityRupees))
       : 0;
+    
+    // Auto-populate damage: first from query param, then from inspection record, then 0
     const damagePaise = req.query.damageRupees
       ? rupeesToPaise(Number(req.query.damageRupees))
-      : resident.inspectionDamagePaise || 0;
+      : (resident.inspectionDamagePaise || 0);
 
     const calculation = calculateMoveOutSettlement({
       depositHeldPaise: deposit?.heldPaise ?? 0,
       monthlyRentPaise: allotment?.rentPaise ?? 0,
-      noticeGivenDays: req.query.noticeGivenDays !== undefined ? Number(req.query.noticeGivenDays) : noticeGivenDays,
+      noticeGivenDays,
       noticePeriodDays,
       unpaidInvoicesPaise,
       unpaidElectricityPaise,
@@ -754,8 +769,10 @@ router.get(
 
     res.json({
       resident: { _id: resident._id, name: resident.name, status: resident.status },
+      inspectionDamagePaise: resident.inspectionDamagePaise || 0,
+      inspectionNote: resident.inspectionNote || "",
       noticePeriodDays,
-      noticeGivenDays: req.query.noticeGivenDays !== undefined ? Number(req.query.noticeGivenDays) : noticeGivenDays,
+      noticeGivenDays,
       monthlyRentPaise: allotment?.rentPaise ?? 0,
       calculation,
     });

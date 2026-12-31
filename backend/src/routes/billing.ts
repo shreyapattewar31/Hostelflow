@@ -644,6 +644,13 @@ router.post(
       res.status(404).json({ error: "Invoice not found" });
       return;
     }
+    if (["reversed", "paid", "waived"].includes(invoice.status)) {
+      res.status(409).json({
+        error: `Cannot waive dues on a ${invoice.status} invoice.`,
+        code: "INVOICE_NOT_PAYABLE",
+      });
+      return;
+    }
 
     const hostel = await Hostel.findById(invoice.hostelId).lean();
     const limit = hostel?.billingSettings.waiverLimitPaise ?? 100000;
@@ -693,6 +700,13 @@ router.post(
       .lean();
     if (!invoice) {
       res.status(404).json({ error: "Invoice not found" });
+      return;
+    }
+    if (["reversed", "paid", "waived"].includes(invoice.status)) {
+      res.status(409).json({
+        error: `Cannot generate a payment link for a ${invoice.status} invoice.`,
+        code: "INVOICE_NOT_PAYABLE",
+      });
       return;
     }
 
@@ -834,6 +848,13 @@ router.post(
         paidPaise: a.newPaidPaise,
         status: a.newStatus,
       });
+      if (a.newStatus === "paid") {
+        // Cancel/skip only pending reminders; preserve historical sent/queued_mock/failed records
+        await Reminder.updateMany(
+          { invoiceId: new Types.ObjectId(a.invoiceId), status: "pending" },
+          { $set: { status: "skipped", error: "Invoice paid" } }
+        );
+      }
     }
 
     await logAudit({
@@ -931,6 +952,21 @@ router.get(
   })
 );
 
+const ALLOWED_BILL_MIMES = new Set(["image/png", "image/jpeg", "image/jpg", "application/pdf"]);
+const MAX_BILL_BYTES = 2 * 1024 * 1024; // 2 MB decoded
+
+function parseBillDataUrl(value: string): { mime: string; ext: string; buffer: Buffer } | null {
+  const match = value.match(/^data:([^;]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) return null;
+  const rawMime = match[1].toLowerCase().trim();
+  if (!ALLOWED_BILL_MIMES.has(rawMime)) return null;
+  const mime = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+  const ext = mime === "application/pdf" ? "pdf" : mime === "image/png" ? "png" : "jpg";
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
+  if (buffer.length === 0 || buffer.length > MAX_BILL_BYTES) return null;
+  return { mime, ext, buffer };
+}
+
 router.post(
   "/expenses",
   requireRoles("owner", "accountant", "warden"),
@@ -944,6 +980,28 @@ router.post(
       billFile: z.string().optional(),
     });
     const data = schema.parse(req.body);
+    const trimmedBill = data.billFile?.trim() || undefined;
+    if (trimmedBill) {
+      if (/^https?:\/\//i.test(trimmedBill)) {
+        // valid external cloud/http URL
+      } else if (trimmedBill.startsWith("data:")) {
+        const parsed = parseBillDataUrl(trimmedBill);
+        if (!parsed) {
+          res.status(400).json({
+            error: "Invalid bill attachment. Only PNG, JPG, JPEG, or PDF files up to 2 MB are allowed.",
+            code: "INVALID_BILL_FILE",
+          });
+          return;
+        }
+      } else {
+        res.status(400).json({
+          error: "Bill file must be a PNG, JPG, JPEG, PDF attachment or a valid http(s) URL.",
+          code: "INVALID_BILL_FILE",
+        });
+        return;
+      }
+    }
+
     const hId = await assertHostelAccess(req, data.hostelId);
     const expense = await Expense.create({
       orgId: new Types.ObjectId(req.auth!.orgId!),
@@ -952,11 +1010,63 @@ router.post(
       description: data.description,
       amountPaise: rupeesToPaise(data.amountRupees),
       date: data.date ? new Date(data.date) : new Date(),
-      billFile: data.billFile,
+      billFile: trimmedBill,
       status: "recorded",
       recordedBy: new Types.ObjectId(req.auth!.userId),
     });
     res.status(201).json({ expense });
+  })
+);
+
+/* BIL-7: Securely serve expense bill attachment (strictly scoped by org & assigned hostel) */
+router.get(
+  "/expenses/:id/bill",
+  requireRoles("owner", "accountant", "warden"),
+  asyncHandler(async (req, res) => {
+    const id = String(req.params.id);
+    if (!Types.ObjectId.isValid(id)) {
+      res.status(400).json({ error: "Invalid expense id" });
+      return;
+    }
+    const filter = getOrgFilter(req);
+    const expense = await Expense.findOne({ _id: id, ...filter })
+      .select("billFile description category")
+      .lean();
+    if (!expense) {
+      res.status(404).json({ error: "Expense not found" });
+      return;
+    }
+    if (!expense.billFile) {
+      res.status(404).json({ error: "No bill attachment found for this expense" });
+      return;
+    }
+
+    const asDownload = req.query.download === "1";
+    const safeName = `${expense.category}-${expense._id.toString().slice(-6)}`;
+
+    if (expense.billFile.startsWith("data:")) {
+      const parsed = parseBillDataUrl(expense.billFile);
+      if (!parsed) {
+        res.status(415).json({ error: "Unsupported or invalid bill attachment format" });
+        return;
+      }
+      res.setHeader("Content-Type", parsed.mime);
+      res.setHeader("Content-Length", String(parsed.buffer.length));
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader(
+        "Content-Disposition",
+        `${asDownload ? "attachment" : "inline"}; filename="${safeName}.${parsed.ext}"`
+      );
+      res.send(parsed.buffer);
+      return;
+    }
+
+    if (/^https?:\/\//i.test(expense.billFile)) {
+      res.redirect(expense.billFile);
+      return;
+    }
+
+    res.status(415).json({ error: "Unsupported bill attachment format" });
   })
 );
 
@@ -1103,6 +1213,411 @@ router.post(
     const { runBillingScheduler } = await import("../services/billingScheduler");
     const result = await runBillingScheduler(new Date());
     res.json({ result });
+  })
+);
+
+/* BIL-8: Search & filter invoices with resident-wise summary */
+router.get(
+  "/invoices/search",
+  requireRoles("owner", "accountant"),
+  asyncHandler(async (req, res) => {
+    const hostelId = req.query.hostelId as string | undefined;
+    const status = req.query.status as string | undefined;
+    const monthYear = req.query.monthYear as string | undefined;
+    const dateFrom = req.query.dateFrom as string | undefined;
+    const dateTo = req.query.dateTo as string | undefined;
+    const search = (req.query.search as string || "").trim().toLowerCase();
+
+    const filter = getOrgFilter(req, hostelId);
+
+    // Filter by status
+    if (status && status !== "all") {
+      if (status === "overdue") {
+        filter.status = { $in: ["unpaid", "partial"] };
+        filter.dueAt = { $lt: new Date() };
+      } else {
+        filter.status = status;
+      }
+    }
+
+    // Filter by month/year
+    if (monthYear && /^\d{4}-\d{2}$/.test(monthYear)) {
+      filter.period = monthYear;
+    }
+
+    // Filter by date range
+    if (dateFrom || dateTo) {
+      const dateFilter: Record<string, Date> = {};
+      if (dateFrom) dateFilter.$gte = new Date(dateFrom);
+      if (dateTo) {
+        const end = new Date(dateTo);
+        end.setHours(23, 59, 59, 999);
+        dateFilter.$lte = end;
+      }
+      filter.dueAt = dateFilter;
+    }
+
+    let invoices = await Invoice.find(filter)
+      .populate("residentId", "name phone")
+      .populate("hostelId", "name code")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // Search: resident name, phone, invoice number (case-insensitive)
+    if (search) {
+      invoices = invoices.filter((inv) => {
+        const resident = inv.residentId as unknown as { name: string; phone: string };
+        const name = resident?.name?.toLowerCase() || "";
+        const phone = resident?.phone?.toLowerCase() || "";
+        const invNum = inv.invoiceNumber?.toLowerCase() || "";
+        return name.includes(search) || phone.includes(search) || invNum.includes(search);
+      });
+    }
+
+    // Compute summary
+    const summary = {
+      totalBilled: invoices.reduce((s, i) => s + i.totalPaise + (i.lateFeePaise || 0), 0),
+      totalPaid: invoices.reduce((s, i) => s + i.paidPaise, 0),
+      lateFeesTotal: invoices.reduce((s, i) => s + (i.lateFeePaise || 0), 0),
+      outstandingBalance: invoices.reduce(
+        (s, i) =>
+          s +
+          Math.max(0, i.totalPaise + (i.lateFeePaise || 0) - i.paidPaise),
+        0
+      ),
+    };
+
+    // Compute counts
+    const counts = {
+      total: invoices.length,
+      paid: invoices.filter((i) => i.status === "paid").length,
+      unpaid: invoices.filter((i) => i.status === "unpaid").length,
+      partial: invoices.filter((i) => i.status === "partial").length,
+      overdue: invoices.filter(
+        (i) =>
+          (i.status === "unpaid" || i.status === "partial") && i.dueAt < new Date()
+      ).length,
+    };
+
+    res.json({ invoices, summary, counts });
+  })
+);
+
+/* BIL-9: Get complete billing history for a resident (invoices, payments, deposits, late fees) */
+router.get(
+  "/resident/:residentId/history",
+  requireRoles("owner", "accountant"),
+  asyncHandler(async (req, res) => {
+    const residentId = req.params.residentId as string;
+    if (!Types.ObjectId.isValid(residentId)) {
+      res.status(400).json({ error: "Invalid residentId" });
+      return;
+    }
+
+    const filter = getOrgFilter(req);
+    const residentObjectId = new Types.ObjectId(residentId);
+    
+    const resident = await Resident.findOne({
+      _id: residentObjectId,
+      ...filter,
+    })
+      .select("name phone email hostelId status allotmentId")
+      .lean();
+
+    if (!resident) {
+      res.status(404).json({ error: "Resident not found" });
+      return;
+    }
+
+    // Fetch all invoices for resident
+    const invoices = await Invoice.find({
+      residentId: residentObjectId,
+      orgId: filter.orgId,
+    })
+      .populate("hostelId", "name code")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // Fetch all payments for resident
+    const payments = await Payment.find({
+      residentId: residentObjectId,
+      orgId: filter.orgId,
+    })
+      .populate("hostelId", "name code")
+      .sort({ paidAt: -1 })
+      .lean();
+
+    // Fetch deposits
+    const deposits = await Deposit.findOne({
+      residentId: residentObjectId,
+      orgId: filter.orgId,
+    })
+      .populate("hostelId", "name code")
+      .lean();
+
+    // Enrich payments with invoice allocations
+    const paymentsWithAllocations = await Promise.all(
+      payments.map((p) => withInvoiceAllocations(p))
+    );
+
+    // Compile late fees & waivers from invoices
+    const lateFeesAndWaivers = invoices
+      .filter((i) => i.lateFeePaise > 0 || i.waivedPaise > 0)
+      .map((i) => ({
+        invoiceId: i._id.toString(),
+        invoiceNumber: i.invoiceNumber,
+        period: i.period,
+        lateFees: i.lateFeePaise,
+        waived: i.waivedPaise,
+        waivedReason: i.waivedReason,
+      }));
+
+    res.json({
+      resident,
+      invoices,
+      payments: paymentsWithAllocations,
+      deposits: deposits || null,
+      lateFeesAndWaivers,
+    });
+  })
+);
+
+/* BIL-10: Export invoices as PDF (resident-wise or filtered) */
+router.post(
+  "/export-pdf",
+  requireRoles("owner", "accountant"),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      residentId: z.string().optional(),
+      hostelId: z.string().optional(),
+      monthYear: z.string().optional(),
+    });
+    const data = schema.parse(req.body);
+
+    const filter = getOrgFilter(req, data.hostelId);
+
+    if (data.residentId) {
+      if (!Types.ObjectId.isValid(data.residentId)) {
+        res.status(400).json({ error: "Invalid residentId" });
+        return;
+      }
+      filter.residentId = new Types.ObjectId(data.residentId);
+    }
+
+    if (data.monthYear && /^\d{4}-\d{2}$/.test(data.monthYear)) {
+      filter.period = data.monthYear;
+    }
+
+    const invoices = await Invoice.find(filter)
+      .populate("residentId", "name phone")
+      .populate("hostelId", "name code address city")
+      .sort({ dueAt: -1 })
+      .lean();
+
+    if (invoices.length === 0) {
+      res.status(404).json({ error: "No invoices found for export" });
+      return;
+    }
+
+    const org = await (await import("../models")).Organisation.findById(filter.orgId).lean();
+
+    // Build PDF content as HTML string (basic implementation)
+    let htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; color: #333; }
+    .header { text-align: center; margin-bottom: 30px; border-bottom: 2px solid #333; padding-bottom: 10px; }
+    .header h1 { margin: 0; color: #0066cc; }
+    .header p { margin: 5px 0; font-size: 12px; }
+    .section { margin-top: 20px; }
+    .section h2 { font-size: 14px; color: #0066cc; border-bottom: 1px solid #ccc; padding-bottom: 5px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }
+    th { background-color: #f0f0f0; font-weight: bold; }
+    .text-right { text-align: right; }
+    .total-row { background-color: #f9f9f9; font-weight: bold; }
+    .footer { margin-top: 30px; padding-top: 10px; border-top: 1px solid #ccc; font-size: 11px; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>${org?.name || "Hostel Management"}</h1>
+    <p>Billing Report</p>
+    <p>Generated on ${new Date().toLocaleDateString("en-IN", { year: "numeric", month: "long", day: "numeric" })}</p>
+  </div>
+
+  <div class="section">
+    <h2>Invoices Summary</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Invoice #</th>
+          <th>Resident</th>
+          <th>Period</th>
+          <th class="text-right">Amount (₹)</th>
+          <th class="text-right">Paid (₹)</th>
+          <th class="text-right">Due (₹)</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+`;
+
+    let totalAmount = 0,
+      totalPaid = 0,
+      totalDue = 0;
+
+    for (const inv of invoices) {
+      const resident = inv.residentId as unknown as { name: string; phone: string };
+      const due = Math.max(0, inv.totalPaise + (inv.lateFeePaise || 0) - inv.paidPaise);
+      totalAmount += inv.totalPaise + (inv.lateFeePaise || 0);
+      totalPaid += inv.paidPaise;
+      totalDue += due;
+
+      htmlContent += `
+        <tr>
+          <td>${inv.invoiceNumber}</td>
+          <td>${resident?.name || ""} (${resident?.phone || ""})</td>
+          <td>${inv.period}</td>
+          <td class="text-right">₹${((inv.totalPaise + (inv.lateFeePaise || 0)) / 100).toFixed(2)}</td>
+          <td class="text-right">₹${(inv.paidPaise / 100).toFixed(2)}</td>
+          <td class="text-right">₹${(due / 100).toFixed(2)}</td>
+          <td>${inv.status.toUpperCase()}</td>
+        </tr>
+`;
+    }
+
+    htmlContent += `
+        <tr class="total-row">
+          <td colspan="3">TOTAL</td>
+          <td class="text-right">₹${(totalAmount / 100).toFixed(2)}</td>
+          <td class="text-right">₹${(totalPaid / 100).toFixed(2)}</td>
+          <td class="text-right">₹${(totalDue / 100).toFixed(2)}</td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="footer">
+    <p>This is a system-generated report. For discrepancies, contact your hostel management.</p>
+  </div>
+</body>
+</html>
+`;
+
+    // Return HTML as text that can be printed to PDF by browser
+    const pdfBuffer = Buffer.from(htmlContent);
+    res.setHeader("Content-Type", "text/html");
+    res.setHeader("Content-Disposition", "attachment; filename=billing-report.html");
+    res.send(pdfBuffer);
+  })
+);
+
+/* BIL-11: Export invoices as CSV */
+router.post(
+  "/export-csv",
+  requireRoles("owner", "accountant"),
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      residentId: z.string().optional(),
+      hostelId: z.string().optional(),
+      monthYear: z.string().optional(),
+      status: z.string().optional(),
+    });
+    const data = schema.parse(req.body);
+
+    const filter = getOrgFilter(req, data.hostelId);
+
+    if (data.residentId) {
+      if (!Types.ObjectId.isValid(data.residentId)) {
+        res.status(400).json({ error: "Invalid residentId" });
+        return;
+      }
+      filter.residentId = new Types.ObjectId(data.residentId);
+    }
+
+    if (data.monthYear && /^\d{4}-\d{2}$/.test(data.monthYear)) {
+      filter.period = data.monthYear;
+    }
+
+    if (data.status && data.status !== "all") {
+      filter.status = data.status;
+    }
+
+    const invoices = await Invoice.find(filter)
+      .populate("residentId", "name phone")
+      .populate("hostelId", "name")
+      .sort({ createdAt: -1 })
+      .lean();
+
+    if (invoices.length === 0) {
+      res.status(404).json({ error: "No invoices found for export" });
+      return;
+    }
+
+    // Build CSV content
+    const headers = [
+      "Resident Name",
+      "Mobile",
+      "Invoice #",
+      "Period",
+      "Amount (₹)",
+      "Paid (₹)",
+      "Status",
+      "Hostel",
+      "Date",
+    ];
+
+    const rows: string[] = [headers.map((h) => `"${h}"`).join(",")];
+
+    for (const inv of invoices) {
+      const resident = inv.residentId as unknown as { name: string; phone: string };
+      const hostel = inv.hostelId as unknown as { name: string };
+      const amount = (inv.totalPaise + (inv.lateFeePaise || 0)) / 100;
+      const paid = inv.paidPaise / 100;
+
+      rows.push(
+        [
+          `"${resident?.name || ""}"`,
+          `"${resident?.phone || ""}"`,
+          `"${inv.invoiceNumber}"`,
+          `"${inv.period}"`,
+          `"${amount.toFixed(2)}"`,
+          `"${paid.toFixed(2)}"`,
+          `"${inv.status.toUpperCase()}"`,
+          `"${hostel?.name || ""}"`,
+          `"${inv.createdAt?.toLocaleDateString("en-IN") || ""}"`,
+        ].join(",")
+      );
+    }
+
+    // Add summary section
+    const totalAmount = invoices.reduce(
+      (s, i) => s + i.totalPaise + (i.lateFeePaise || 0),
+      0
+    );
+    const totalPaid = invoices.reduce((s, i) => s + i.paidPaise, 0);
+    rows.push("");
+    rows.push(`"SUMMARY"`);
+    rows.push(`"Total Invoices","${invoices.length}"`);
+    rows.push(`"Total Amount (₹)","${(totalAmount / 100).toFixed(2)}"`);
+    rows.push(`"Total Paid (₹)","${(totalPaid / 100).toFixed(2)}"`);
+    rows.push(
+      `"Outstanding Balance (₹)","${((totalAmount - totalPaid) / 100).toFixed(2)}"`
+    );
+
+    const csvContent = rows.join("\n");
+
+    res.setHeader("Content-Type", "text/csv");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename=billing-export-${Date.now()}.csv`
+    );
+    res.send(csvContent);
   })
 );
 

@@ -17,6 +17,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _otpCtrl = TextEditingController();
 
   bool _useOtp = false;
+  bool _showPassword = false;
   bool _busy = false;
   String? _error;
   String? _info;
@@ -258,11 +259,16 @@ class _LoginScreenState extends State<LoginScreen> {
                   else
                     TextField(
                       controller: _passwordCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
+                      obscureText: !_showPassword,
+                      decoration: InputDecoration(
                         labelText: 'Password',
-                        prefixIcon: Icon(Icons.key_outlined),
-                        border: OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.key_outlined),
+                        suffixIcon: IconButton(
+                          tooltip: _showPassword ? 'Hide password' : 'Show password',
+                          icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                          onPressed: () => setState(() => _showPassword = !_showPassword),
+                        ),
+                        border: const OutlineInputBorder(),
                       ),
                     ),
                   const SizedBox(height: 16),

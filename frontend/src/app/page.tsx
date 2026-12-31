@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Building2, KeyRound, ShieldCheck, Smartphone } from "lucide-react";
 import { apiFetch, AuthUser, clearSession, loadSession, OrganisationInfo, saveSession } from "@/lib/api";
 import { AppShell } from "@/components/AppShell";
+import { PasswordInput } from "@/components/PasswordInput";
 
 const DEMO_AUTH_ENABLED =
   process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_ENABLE_DEMO_AUTH === "true";
@@ -319,14 +320,15 @@ export default function HomePage() {
               </div>
               <div>
                 <label className="text-xs font-medium text-slate-700">Password</label>
-                <input
-                  required
-                  type="password"
-                  placeholder="Enter your password"
-                  className="w-full mt-1 px-3 py-2 border rounded-lg text-sm"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
+                <div className="mt-1">
+                  <PasswordInput
+                    required
+                    placeholder="Enter your password"
+                    className="w-full px-3 py-2 border rounded-lg text-sm"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </div>
               </div>
               <button disabled={busy} type="submit" className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold">
                 {busy ? "Signing in..." : "Sign In"}
@@ -364,14 +366,15 @@ export default function HomePage() {
                 </div>
                 <div>
                   <label className="text-xs font-medium text-slate-700">Password</label>
-                  <input
-                    required
-                    type="password"
-                    placeholder="Enter admin password"
-                    className="w-full mt-1 px-3 py-2 border rounded-lg text-sm"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
+                  <div className="mt-1">
+                    <PasswordInput
+                      required
+                      placeholder="Enter admin password"
+                      className="w-full px-3 py-2 border rounded-lg text-sm"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                  </div>
                 </div>
                 <button disabled={busy} type="submit" className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-semibold">
                   {busy ? "Verifying..." : "Verify Password & Send 2FA OTP"}
@@ -564,9 +567,8 @@ export default function HomePage() {
                 value={signup.firstHostelName}
                 onChange={(e) => setSignup({ ...signup, firstHostelName: e.target.value })}
               />
-              <input
+              <PasswordInput
                 required
-                type="password"
                 placeholder="Password (min 6 chars)"
                 className="w-full px-3 py-2 border rounded-lg text-sm"
                 value={signup.password}

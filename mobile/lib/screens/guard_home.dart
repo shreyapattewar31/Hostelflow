@@ -62,7 +62,9 @@ class _GuardHomeState extends State<GuardHome> {
         ApiClient.get('/visitors'),
       ]);
       if (!mounted) return;
-      final residents = _asList(results[0]['residents']);
+      final residents = _asList(results[0]['residents'])
+          .where((r) => (r['status'] ?? '').toString() != 'moved_out')
+          .toList();
       setState(() {
         _residents = residents;
         _logs = _asList(results[1]['logs']);
@@ -350,37 +352,86 @@ class _GuardHomeState extends State<GuardHome> {
     final query = _searchCtrl.text.trim().toLowerCase();
     final filtered = query.isEmpty
         ? _residents
-        : _residents
-            .where((r) =>
-                (r['name'] ?? '').toString().toLowerCase().contains(query) ||
-                (r['qrCode'] ?? '').toString().toLowerCase().contains(query))
-            .toList();
+        : _residents.where((r) {
+            final name = (r['name'] ?? '').toString().toLowerCase();
+            final qr = (r['qrCode'] ?? '').toString().toLowerCase();
+            final phone = (r['phone'] ?? '').toString().toLowerCase();
+            final room = r['currentRoomId'] is Map
+                ? (r['currentRoomId']['number'] ?? '').toString().toLowerCase()
+                : '';
+            return name.contains(query) ||
+                qr.contains(query) ||
+                phone.contains(query) ||
+                room.contains(query);
+          }).toList();
+
+    final now = DateTime.now();
+    bool isToday(dynamic val) {
+      final dt = DateTime.tryParse(val?.toString() ?? '')?.toLocal();
+      return dt != null && dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    }
+
+    final movementsToday = _logs.where((l) => isToday(l['at'])).length;
+    final lateReturnsToday = _logs.where((l) => l['isLateReturn'] == true && isToday(l['at'])).length;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       children: [
         if (_error != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text(_error!, style: TextStyle(color: Colors.red.shade700)),
+          Container(
+            padding: const EdgeInsets.all(10),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF1F2),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFFECDD3)),
+            ),
+            child: Text(_error!, style: const TextStyle(color: Color(0xFFE11D48), fontSize: 12)),
           ),
+
+        // Web-matching Gate Summary KPIs
+        Row(
+          children: [
+            _gateKpi('Currently Out', '${_currentlyOut.length}', const Color(0xFFD97706), const Color(0xFFFFFBEB)),
+            const SizedBox(width: 8),
+            _gateKpi('Movements Today', '$movementsToday', const Color(0xFF4F46E5), const Color(0xFFEEF2FF)),
+            const SizedBox(width: 8),
+            _gateKpi('Late Returns', '$lateReturnsToday', const Color(0xFFE11D48), const Color(0xFFFFF1F2)),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // Quick QR Entry / Exit Card
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Quick QR Entry / Exit', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
+                const Row(
+                  children: [
+                    Icon(Icons.qr_code_2_rounded, size: 18, color: Color(0xFF4F46E5)),
+                    SizedBox(width: 6),
+                    Text('Quick QR Entry / Exit', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
                       child: TextField(
                         controller: _qrCtrl,
-                        decoration: const InputDecoration(
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
                           labelText: 'Resident QR Code',
-                          prefixIcon: Icon(Icons.qr_code),
-                          border: OutlineInputBorder(),
+                          prefixIcon: const Icon(Icons.qr_code, size: 18),
+                          suffixIcon: _qrCtrl.text.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear, size: 18),
+                                  onPressed: () => setState(() => _qrCtrl.clear()),
+                                )
+                              : null,
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -388,7 +439,7 @@ class _GuardHomeState extends State<GuardHome> {
                     IconButton.filledTonal(
                       tooltip: 'Scan QR with Camera',
                       onPressed: _openQrScanner,
-                      style: IconButton.styleFrom(minimumSize: const Size(52, 56)),
+                      style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
                       icon: const Icon(Icons.qr_code_scanner),
                     ),
                   ],
@@ -400,10 +451,15 @@ class _GuardHomeState extends State<GuardHome> {
                       child: OutlinedButton.icon(
                         onPressed: () {
                           final qr = _qrCtrl.text.trim();
-                          if (qr.isEmpty) return;
+                          if (qr.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Enter or scan a QR code first.')),
+                            );
+                            return;
+                          }
                           _recordGate(direction: 'exit', qrCode: qr, residentLabel: qr);
                         },
-                        icon: const Icon(Icons.logout),
+                        icon: const Icon(Icons.logout, size: 17),
                         label: const Text('EXIT'),
                       ),
                     ),
@@ -412,10 +468,15 @@ class _GuardHomeState extends State<GuardHome> {
                       child: FilledButton.icon(
                         onPressed: () {
                           final qr = _qrCtrl.text.trim();
-                          if (qr.isEmpty) return;
+                          if (qr.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Enter or scan a QR code first.')),
+                            );
+                            return;
+                          }
                           _recordGate(direction: 'entry', qrCode: qr, residentLabel: qr);
                         },
-                        icon: const Icon(Icons.login),
+                        icon: const Icon(Icons.login, size: 17),
                         label: const Text('ENTRY'),
                       ),
                     ),
@@ -426,42 +487,118 @@ class _GuardHomeState extends State<GuardHome> {
           ),
         ),
         const SizedBox(height: 12),
+
+        // Search Resident Card
         TextField(
           controller: _searchCtrl,
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            labelText: 'Search resident by name or QR',
-            prefixIcon: Icon(Icons.search),
-            border: OutlineInputBorder(),
+          decoration: InputDecoration(
+            labelText: 'Search by name, room, phone, or QR',
+            prefixIcon: const Icon(Icons.search, size: 19),
+            suffixIcon: _searchCtrl.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () => setState(() => _searchCtrl.clear()),
+                  )
+                : null,
+            border: const OutlineInputBorder(),
           ),
         ),
-        const SizedBox(height: 10),
-        ...filtered.map((r) {
-          final id = (r['_id'] ?? '').toString();
-          final name = (r['name'] ?? '').toString();
-          final room = r['currentRoomId'] is Map ? r['currentRoomId']['number']?.toString() : null;
-          return Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text('Room ${room ?? '—'} · ${r['qrCode'] ?? ''}'),
-              trailing: Wrap(
-                spacing: 4,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => _recordGate(direction: 'exit', residentId: id, residentLabel: name),
-                    child: const Text('OUT', style: TextStyle(fontSize: 12)),
-                  ),
-                  FilledButton(
-                    onPressed: () => _recordGate(direction: 'entry', residentId: id, residentLabel: name),
-                    child: const Text('IN', style: TextStyle(fontSize: 12)),
-                  ),
-                ],
+        const SizedBox(height: 8),
+        Text(
+          query.isEmpty
+              ? 'Showing ${_residents.length} active resident(s)'
+              : '${filtered.length} match(es) for "$query"',
+          style: const TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w500),
+        ),
+        const SizedBox(height: 8),
+        if (filtered.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                query.isEmpty ? 'No active residents found.' : 'No resident matches "$query".',
+                style: const TextStyle(fontSize: 13, color: Colors.black54),
               ),
             ),
-          );
-        }),
+          )
+        else
+          ...filtered.map((r) {
+            final id = (r['_id'] ?? '').toString();
+            final name = (r['name'] ?? '').toString();
+            final room = r['currentRoomId'] is Map ? r['currentRoomId']['number']?.toString() : null;
+            final phone = (r['phone'] ?? '').toString();
+            final qr = (r['qrCode'] ?? '').toString();
+            final isOut = _currentlyOut.any((l) {
+              final lr = l['residentId'];
+              final lrid = lr is Map ? lr['_id']?.toString() : lr?.toString();
+              return lrid == id;
+            });
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14), overflow: TextOverflow.ellipsis),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: isOut ? const Color(0xFFFFFBEB) : const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        isOut ? 'OUT' : 'IN',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          color: isOut ? const Color(0xFFD97706) : const Color(0xFF059669),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: Text('Room ${room ?? '—'} · $phone${qr.isNotEmpty ? ' · $qr' : ''}', style: const TextStyle(fontSize: 11)),
+                trailing: Wrap(
+                  spacing: 4,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => _recordGate(direction: 'exit', residentId: id, residentLabel: name),
+                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10), minimumSize: const Size(0, 34)),
+                      child: const Text('OUT', style: TextStyle(fontSize: 11)),
+                    ),
+                    FilledButton(
+                      onPressed: () => _recordGate(direction: 'entry', residentId: id, residentLabel: name),
+                      style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10), minimumSize: const Size(0, 34)),
+                      child: const Text('IN', style: TextStyle(fontSize: 11)),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
       ],
+    );
+  }
+
+  Widget _gateKpi(String label, String value, Color fg, Color bg) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: fg.withValues(alpha: 0.25)),
+        ),
+        child: Column(
+          children: [
+            Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: fg)),
+            Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 10, color: Colors.black54)),
+          ],
+        ),
+      ),
     );
   }
 

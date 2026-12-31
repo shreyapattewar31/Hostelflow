@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../core/api_client.dart';
+import '../core/app_theme.dart';
 import '../core/models.dart';
+import '../services/pdf_service.dart';
 
 class ResidentHome extends StatefulWidget {
   final SessionData session;
@@ -443,9 +446,185 @@ class _ResidentHomeState extends State<ResidentHome> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.qr_code_2), label: 'Pass'),
           NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Rent'),
-          NavigationDestination(icon: Icon(Icons.report_problem_outlined), label: 'Issues'),
+          NavigationDestination(icon: Icon(Icons.report_problem_outlined), label: 'Raise Complaints'),
           NavigationDestination(icon: Icon(Icons.event_note), label: 'Leave'),
-          NavigationDestination(icon: Icon(Icons.campaign_outlined), label: 'Notices'),
+          NavigationDestination(icon: Icon(Icons.campaign_outlined), label: 'Notices & Menu'),
+        ],
+      ),
+    );
+  }
+
+  String _fmt12h(String hhmm) {
+    final parts = hhmm.split(':');
+    if (parts.length != 2) return hhmm;
+    final h = int.tryParse(parts[0]) ?? 0;
+    final m = int.tryParse(parts[1]) ?? 0;
+    final period = h >= 12 ? 'PM' : 'AM';
+    final h12 = h % 12 == 0 ? 12 : h % 12;
+    return '$h12:${m.toString().padLeft(2, '0')} $period';
+  }
+
+  String _fmtHour12h(int hour) {
+    final period = hour >= 12 ? 'PM' : 'AM';
+    final h12 = hour % 12 == 0 ? 12 : hour % 12;
+    return '$h12:00 $period';
+  }
+
+  Future<void> _viewReceipt(String paymentId) async {
+    try {
+      final data = await ApiClient.get('/payments/$paymentId/receipt');
+      final r = (data['receipt'] is Map<String, dynamic>) ? data['receipt'] as Map<String, dynamic> : data;
+      final hostel = r['hostelId'] is Map ? r['hostelId'] as Map : null;
+      final allocs = _asList(r['allocations']);
+      final rcptNo = (r['receiptNumber'] ?? 'Receipt').toString();
+      final amountText = formatINR(r['amountPaise'] as num?);
+      final modeText = (r['mode'] ?? '').toString().toUpperCase();
+      final dateText = formatDateTime(r['paidAt']);
+      final refText = (r['razorpayPaymentId'] ?? r['reference'] ?? '—').toString();
+
+      final sb = StringBuffer()
+        ..writeln('HostelFlow Payment Receipt')
+        ..writeln('Receipt #: $rcptNo')
+        ..writeln('Hostel: ${hostel?['name'] ?? '—'}')
+        ..writeln('Resident: ${widget.session.user.name}')
+        ..writeln('Amount: $amountText')
+        ..writeln('Mode: $modeText')
+        ..writeln('Date: $dateText')
+        ..writeln('Reference: $refText')
+        ..writeln('Status: ${(r['status'] ?? 'captured').toString().toUpperCase()}');
+      for (final a in allocs) {
+        final inv = a['invoice'] is Map ? a['invoice'] as Map : null;
+        if (inv != null) {
+          sb.writeln('  - ${inv['invoiceNumber']} (${inv['period']}): ${formatINR(a['appliedPaise'] as num?)}');
+        }
+      }
+
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.receipt_long_rounded, color: HfColors.primary, size: 20),
+              const SizedBox(width: 8),
+              Expanded(child: Text(rcptNo, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text((hostel?['name'] ?? 'Hostel').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                if (hostel?['address'] != null || hostel?['city'] != null)
+                  Text('${hostel?['address'] ?? ''}${hostel?['city'] != null ? ', ${hostel?['city']}' : ''}',
+                      style: const TextStyle(fontSize: 11, color: HfColors.textMuted)),
+                const Divider(height: 18),
+                _rcptRow('Resident', widget.session.user.name),
+                _rcptRow('Amount Paid', amountText, bold: true, color: HfColors.success),
+                _rcptRow('Payment Mode', modeText),
+                _rcptRow('Paid On', dateText),
+                _rcptRow('Reference', refText),
+                _rcptRow('Status', (r['status'] ?? 'captured').toString().toUpperCase()),
+                if (allocs.isNotEmpty) ...[
+                  const Divider(height: 18),
+                  const Text('Applied To Invoices', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  ...allocs.map((a) {
+                    final inv = a['invoice'] is Map ? a['invoice'] as Map : null;
+                    return _rcptRow(
+                      inv != null ? '${inv['invoiceNumber']} (${inv['period']})' : 'Invoice',
+                      formatINR(a['appliedPaise'] as num?),
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: sb.toString()));
+                if (ctx.mounted) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('Receipt details copied!')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy_rounded, size: 16),
+              label: const Text('Copy'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                try {
+                  final invoiceDetails = allocs.map((a) {
+                    final inv = a['invoice'] is Map ? a['invoice'] as Map : null;
+                    return {
+                      'invoice': inv != null ? '${inv['invoiceNumber']} (${inv['period']})' : 'Invoice',
+                      'amount': formatINR(a['appliedPaise'] as num?),
+                    };
+                  }).toList();
+
+                  final pdfPath = await PdfService.generateReceiptPdf(
+                    receiptNo: rcptNo,
+                    hostelName: (hostel?['name'] ?? 'Hostel').toString(),
+                    residentName: widget.session.user.name,
+                    amount: amountText,
+                    paymentMode: modeText,
+                    paidDate: dateText,
+                    reference: refText,
+                    status: (r['status'] ?? 'captured').toString().toUpperCase(),
+                    invoiceDetails: invoiceDetails,
+                  );
+
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      SnackBar(content: Text('Receipt saved: $pdfPath')),
+                    );
+                  }
+                } catch (e) {
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      SnackBar(content: Text('Failed to download: $e'), backgroundColor: Colors.red),
+                    );
+                  }
+                }
+              },
+              icon: const Icon(Icons.download_rounded, size: 16),
+              label: const Text('Download PDF'),
+            ),
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to load receipt: $e'), backgroundColor: HfColors.danger),
+        );
+      }
+    }
+  }
+
+  Widget _rcptRow(String label, String value, {bool bold = false, Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12, color: HfColors.textMuted)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+                color: color ?? HfColors.textPrimary,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -457,86 +636,206 @@ class _ResidentHomeState extends State<ResidentHome> {
     final bed = p?['currentBedId'] is Map ? p!['currentBedId'] : null;
     final hostel = p?['hostelId'] is Map ? p!['hostelId'] : null;
     final qrCode = (p?['qrCode'] ?? 'RESIDENT').toString();
-    final dues = (p?['openDuesPaise'] as num?) ?? 0;
+    final rentPaise = (room?['baseRentPaise'] as num?) ?? (p?['monthlyRentPaise'] as num?) ?? 0;
+    final dues = _invoices.fold<num>(0, (sum, inv) {
+      if (inv['status'] == 'reversed') return sum;
+      final total = ((inv['totalPaise'] as num?) ?? 0) + ((inv['lateFeePaise'] as num?) ?? 0);
+      final paid = (inv['paidPaise'] as num?) ?? 0;
+      return sum + (total - paid).clamp(0, total);
+    });
     final deposit = (p?['depositHeldPaise'] as num?) ?? 0;
+    final curfew = _fmt12h((hostel?['curfewTime'] ?? '22:30').toString());
+    final statusLabel = (p?['status'] ?? 'active').toString().replaceAll('_', ' ');
+    final capStatus = statusLabel.isNotEmpty ? '${statusLabel[0].toUpperCase()}${statusLabel.substring(1)}' : 'Active';
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              children: [
-                Text(hostel?['name']?.toString() ?? 'Hostel',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text('Room ${room?['number'] ?? '—'} · Bed ${bed?['label'] ?? '—'}',
-                    style: const TextStyle(color: Colors.black54)),
-                const SizedBox(height: 16),
-                QrImageView(data: qrCode, version: QrVersions.auto, size: 180),
-                const SizedBox(height: 8),
-                Text(qrCode, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                const Text('Show this QR code to the guard for gate entry & exit',
-                    style: TextStyle(fontSize: 12, color: Colors.black54), textAlign: TextAlign.center),
-              ],
+        // Web-matching Indigo Gradient Digital Gate Pass Card
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF4F46E5), Color(0xFF3730A3)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: const [BoxShadow(color: Color(0x284F46E5), blurRadius: 12, offset: Offset(0, 6))],
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'RESIDENT GATE PASS · ${(hostel?['name'] ?? 'HOSTEL').toString().toUpperCase()}',
+                      style: const TextStyle(color: Color(0xFFC7D2FE), fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 0.6),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      (p?['name'] ?? widget.session.user.name).toString(),
+                      style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Room ${room?['number'] ?? '—'} (Floor ${room?['floor'] ?? '—'}) · Bed ${bed?['label'] ?? '—'}',
+                      style: const TextStyle(color: Color(0xFFE0E7FF), fontSize: 13),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Curfew: $curfew · Status: $capStatus',
+                      style: const TextStyle(color: Color(0xFFC7D2FE), fontSize: 11, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    QrImageView(data: qrCode, version: QrVersions.auto, size: 88, padding: EdgeInsets.zero),
+                    const SizedBox(height: 4),
+                    Text(
+                      qrCode,
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 9, fontWeight: FontWeight.w700, color: HfColors.textPrimary),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
-        Row(
+
+        // 4 KPI Cards matching Web Resident Portal
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: 1.75,
           children: [
-            Expanded(
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Open Dues', style: TextStyle(fontSize: 12, color: Colors.black54)),
-                      const SizedBox(height: 4),
-                      Text(formatINR(dues),
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: dues > 0 ? Colors.red.shade700 : Colors.green.shade700,
-                          )),
-                    ],
-                  ),
-                ),
-              ),
+            _resKpiCard('MONTHLY RENT', formatINR(rentPaise), Icons.home_outlined, HfColors.primary),
+            _resKpiCard(
+              'OUTSTANDING DUES',
+              formatINR(dues),
+              Icons.account_balance_wallet_outlined,
+              dues > 0 ? HfColors.danger : HfColors.success,
+              valueColor: dues > 0 ? HfColors.danger : HfColors.success,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Security Deposit', style: TextStyle(fontSize: 12, color: Colors.black54)),
-                      const SizedBox(height: 4),
-                      Text(formatINR(deposit),
-                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                ),
-              ),
+            _resKpiCard('DEPOSIT HELD', formatINR(deposit), Icons.shield_outlined, HfColors.textSecondary),
+            _resKpiCard(
+              'NEXT CUTOFF',
+              _fmtHour12h(_cutoffHour),
+              Icons.schedule_outlined,
+              HfColors.warning,
+              subtitle: 'Mess opt-out (evening before)',
             ),
           ],
+        ),
+        const SizedBox(height: 14),
+
+        // Quick preview of recent invoices (matches web home)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.credit_card_outlined, size: 16, color: HfColors.primary),
+                        SizedBox(width: 6),
+                        Text('My Rent Invoices', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                      ],
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() => _tab = 1),
+                      child: const Text('View all →', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+                if (_invoices.isEmpty)
+                  const Text('No invoices yet.', style: TextStyle(fontSize: 12, color: HfColors.textMuted))
+                else
+                  ..._invoices.take(2).map((inv) {
+                    final total = ((inv['totalPaise'] as num?) ?? 0) + ((inv['lateFeePaise'] as num?) ?? 0);
+                    final paid = (inv['paidPaise'] as num?) ?? 0;
+                    final status = (inv['status'] ?? 'unpaid').toString();
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${inv['invoiceNumber']} (${inv['period']})', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                      subtitle: Text('Total ${formatINR(total)} · Paid ${formatINR(paid)}', style: const TextStyle(fontSize: 11)),
+                      trailing: buildStatusBadge(
+                        status.toUpperCase(),
+                        fg: status == 'paid' ? HfColors.success : status == 'reversed' ? HfColors.textMuted : HfColors.warning,
+                        bg: status == 'paid' ? HfColors.successBg : status == 'reversed' ? const Color(0xFFF1F5F9) : HfColors.warningBg,
+                      ),
+                    );
+                  }),
+              ],
+            ),
+          ),
         ),
       ],
     );
   }
 
+  Widget _resKpiCard(String label, String value, IconData icon, Color iconColor, {Color? valueColor, String? subtitle}) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 13, color: iconColor),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: HfColors.textMuted)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(value, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: valueColor ?? HfColors.textPrimary)),
+            if (subtitle != null)
+              Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9, color: HfColors.textMuted)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildBilling() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       children: [
-        const Text('Invoices', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const Row(
+          children: [
+            Icon(Icons.credit_card_outlined, size: 18, color: HfColors.primary),
+            SizedBox(width: 6),
+            Text('My Rent Invoices', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          ],
+        ),
         const SizedBox(height: 8),
-        if (_invoices.isEmpty) const Text('No invoices yet.', style: TextStyle(color: Colors.black54)),
+        if (_invoices.isEmpty)
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No invoices yet.', style: TextStyle(color: HfColors.textMuted)))),
         ..._invoices.map((inv) {
           final total = ((inv['totalPaise'] as num?) ?? 0) + ((inv['lateFeePaise'] as num?) ?? 0);
           final paid = (inv['paidPaise'] as num?) ?? 0;
@@ -544,58 +843,114 @@ class _ResidentHomeState extends State<ResidentHome> {
           final isReversed = status == 'reversed';
           final due = isReversed ? 0 : (total - paid).clamp(0, total);
           return Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              title: Text('${inv['invoiceNumber']} (${inv['period']})',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                    color: isReversed ? Colors.black54 : null,
-                  )),
-              subtitle: Text(
-                isReversed
-                    ? 'Reversed · ${inv['reversedReason'] ?? 'No longer payable'}'
-                    : 'Due ${formatDate(inv['dueAt'])} · Paid ${formatINR(paid)} / ${formatINR(total)}',
-              ),
-              trailing: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.end,
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
                 children: [
-                  Text(formatINR(due),
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: isReversed ? Colors.black45 : null,
-                      )),
-                  Text(status.toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: status == 'paid'
-                            ? Colors.green.shade700
-                            : isReversed
-                                ? Colors.grey.shade600
-                                : Colors.orange.shade800,
-                      )),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${inv['invoiceNumber']} (${inv['period']})',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: isReversed ? HfColors.textMuted : HfColors.textPrimary),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          isReversed
+                              ? 'Reversed · ${inv['reversedReason'] ?? 'No longer payable'}'
+                              : 'Due ${formatDate(inv['dueAt'])} · Total ${formatINR(total)} · Paid ${formatINR(paid)}',
+                          style: const TextStyle(fontSize: 11, color: HfColors.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        due > 0 ? formatINR(due) : '₹0',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                          color: isReversed ? HfColors.textMuted : due > 0 ? HfColors.danger : HfColors.success,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      buildStatusBadge(
+                        status.toUpperCase(),
+                        fg: status == 'paid' ? HfColors.success : isReversed ? HfColors.textMuted : HfColors.warning,
+                        bg: status == 'paid' ? HfColors.successBg : isReversed ? const Color(0xFFF1F5F9) : HfColors.warningBg,
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
           );
         }),
         const SizedBox(height: 16),
-        const Text('Receipts', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        const Row(
+          children: [
+            Icon(Icons.description_outlined, size: 18, color: HfColors.primary),
+            SizedBox(width: 6),
+            Text('Payment Receipts', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          ],
+        ),
         const SizedBox(height: 8),
-        if (_payments.isEmpty) const Text('No payments recorded yet.', style: TextStyle(color: Colors.black54)),
-        ..._payments.map((pay) => Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                leading: const Icon(Icons.receipt, color: Colors.indigo),
-                title: Text((pay['receiptNumber'] ?? 'Receipt').toString(),
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                subtitle: Text('${(pay['mode'] ?? '').toString().toUpperCase()} · ${formatDate(pay['paidAt'])}'),
-                trailing: Text(formatINR(pay['amountPaise'] as num?),
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
+        if (_payments.isEmpty)
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No payments recorded yet.', style: TextStyle(color: HfColors.textMuted)))),
+        ..._payments.map((pay) {
+          final st = (pay['status'] ?? 'captured').toString();
+          final payId = (pay['_id'] ?? '').toString();
+          final allocs = _asList(pay['allocations']);
+          final invNo = allocs.isNotEmpty && allocs.first['invoice'] is Map
+              ? allocs.first['invoice']['invoiceNumber']?.toString()
+              : null;
+          return Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text((pay['receiptNumber'] ?? 'Receipt').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                      buildStatusBadge(
+                        st.toUpperCase(),
+                        fg: st == 'captured' ? HfColors.success : HfColors.textMuted,
+                        bg: st == 'captured' ? HfColors.successBg : const Color(0xFFF1F5F9),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${formatDateTime(pay['paidAt'])} · ${formatINR(pay['amountPaise'] as num?)} · ${(pay['mode'] ?? '').toString().toUpperCase()}',
+                    style: const TextStyle(fontSize: 12, color: HfColors.textSecondary),
+                  ),
+                  if (invNo != null || pay['reference'] != null)
+                    Text(
+                      '${invNo ?? ''} ${pay['razorpayPaymentId'] ?? pay['reference'] ?? ''}'.trim(),
+                      style: const TextStyle(fontSize: 11, color: HfColors.textMuted),
+                    ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _viewReceipt(payId),
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                      label: const Text('View / Receipt', style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
               ),
-            )),
+            ),
+          );
+        }),
       ],
     );
   }
@@ -764,9 +1119,10 @@ class _ResidentHomeState extends State<ResidentHome> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Meal Opt-Out for $optOutDateStr',
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-                Text('Cutoff: ${_cutoffHour.toString().padLeft(2, '0')}:00 the evening before',
-                    style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                const SizedBox(height: 2),
+                Text('Cutoff: ${_fmtHour12h(_cutoffHour)} the evening before',
+                    style: const TextStyle(fontSize: 12, color: HfColors.textMuted)),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
@@ -775,8 +1131,10 @@ class _ResidentHomeState extends State<ResidentHome> {
                       (o) => o['date']?.toString() == optOutDateStr && o['meal']?.toString() == meal,
                     );
                     return FilterChip(
-                      label: Text(meal.toUpperCase(), style: const TextStyle(fontSize: 11)),
+                      label: Text('${meal[0].toUpperCase()}${meal.substring(1)}', style: const TextStyle(fontSize: 12)),
                       selected: optedOut,
+                      selectedColor: HfColors.warningBg,
+                      checkmarkColor: HfColors.warning,
                       onSelected: (_) => _toggleMealOptOut(optOutDateStr, meal),
                     );
                   }).toList(),
@@ -786,19 +1144,82 @@ class _ResidentHomeState extends State<ResidentHome> {
           ),
         ),
         const SizedBox(height: 16),
-        const Text('Weekly Mess Menu', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        if (days.isEmpty) const Text('Menu not published yet.', style: TextStyle(color: Colors.black54)),
-        ...days.map((d) => Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                leading: CircleAvatar(child: Text((d['day'] ?? '').toString())),
-                title: Text('B: ${d['breakfast'] ?? '—'}', style: const TextStyle(fontSize: 13)),
-                subtitle: Text('L: ${d['lunch'] ?? '—'}\nD: ${d['dinner'] ?? '—'}',
-                    style: const TextStyle(fontSize: 12)),
-                isThreeLine: true,
-              ),
-            )),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.restaurant_menu_rounded, size: 18, color: HfColors.primary),
+                SizedBox(width: 6),
+                Text('Weekly Mess Menu', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+              ],
+            ),
+            if (_menu?['weekStart'] != null)
+              buildStatusBadge('Week of ${_menu!['weekStart']}', fg: HfColors.primary, bg: HfColors.primaryLight),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (days.isEmpty)
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Menu not published yet.', style: TextStyle(color: HfColors.textMuted)))),
+        ...days.map((d) {
+          String mealVal(dynamic v) {
+            final s = (v ?? '').toString().trim();
+            return s.isEmpty ? '—' : s;
+          }
+          return Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: const BoxDecoration(
+                    color: HfColors.primaryLight,
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+                  ),
+                  child: Text(
+                    (d['day'] ?? '').toString(),
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: HfColors.primary),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    children: [
+                      _mealRow('Breakfast', mealVal(d['breakfast'])),
+                      const Divider(height: 12, color: HfColors.border),
+                      _mealRow('Lunch', mealVal(d['lunch'])),
+                      const Divider(height: 12, color: HfColors.border),
+                      _mealRow('Dinner', mealVal(d['dinner'])),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _mealRow(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 78,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: HfColors.textMuted),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(fontSize: 12, color: HfColors.textPrimary),
+          ),
+        ),
       ],
     );
   }

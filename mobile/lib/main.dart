@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'core/api_client.dart';
+import 'core/app_theme.dart';
 import 'core/models.dart';
 import 'screens/guard_home.dart';
 import 'screens/login_screen.dart';
+import 'screens/owner_home.dart';
 import 'screens/resident_home.dart';
 import 'screens/staff_home.dart';
 
@@ -62,8 +64,8 @@ class _HostelFlowAppState extends State<HostelFlowApp> {
       case 'guard':
         return GuardHome(session: session, onSignOut: _signOut);
       case 'owner':
+        return OwnerHome(session: session, onSignOut: _signOut);
       case 'warden':
-      case 'accountant':
         return StaffHome(session: session, onSignOut: _signOut);
       default:
         return Scaffold(
@@ -74,8 +76,10 @@ class _HostelFlowAppState extends State<HostelFlowApp> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'Super Admin platform console is available on the web app.',
+                  Text(
+                    session.user.role == 'accountant'
+                        ? 'Accountant console is available on the web app.'
+                        : 'Super Admin platform console is available on the web app.',
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 16),
@@ -93,10 +97,7 @@ class _HostelFlowAppState extends State<HostelFlowApp> {
     return MaterialApp(
       title: 'HostelFlow',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: .fromSeed(seedColor: Colors.indigo),
-        useMaterial3: true,
-      ),
+      theme: buildHostelFlowTheme(),
       home: _buildHome(),
     );
   }

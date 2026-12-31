@@ -78,6 +78,11 @@ class _OwnerHomeState extends State<OwnerHome> {
   String _mealFilter = 'all';
   String _selectedMenuDate = _todayIso();
   String? _billingPreviewText;
+  
+  // Resident-wise billing search
+  String? _selectedResidentForBilling;
+  String _billingSearchQuery = '';
+  List<Map<String, dynamic>> _filteredResidentsForBilling = [];
 
   static String _todayIso() {
     final now = DateTime.now();
@@ -1971,9 +1976,108 @@ class _OwnerHomeState extends State<OwnerHome> {
   }
 
   Widget _buildInvoicesTab() {
+    // Filter invoices based on selected resident
+    final filteredInvoices = _selectedResidentForBilling == null
+        ? _invoices
+        : _invoices.where((inv) {
+            final resId = (inv['residentId'] is Map ? inv['residentId']['_id'] : inv['residentId'])?.toString();
+            return resId == _selectedResidentForBilling;
+          }).toList();
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        // Resident-wise search section
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Search by Resident', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                const SizedBox(height: 8),
+                TextField(
+                  onChanged: (v) {
+                    setState(() {
+                      _billingSearchQuery = v.toLowerCase();
+                      _filteredResidentsForBilling = _residents
+                          .where((r) =>
+                              (r['name'] ?? '').toString().toLowerCase().contains(_billingSearchQuery) ||
+                              (r['phone'] ?? '').toString().toLowerCase().contains(_billingSearchQuery))
+                          .toList();
+                    });
+                  },
+                  decoration: InputDecoration(
+                    hintText: 'Name or phone...',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: _billingSearchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () => setState(() {
+                              _billingSearchQuery = '';
+                              _filteredResidentsForBilling = [];
+                              _selectedResidentForBilling = null;
+                            }),
+                          )
+                        : null,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    isDense: true,
+                  ),
+                ),
+                if (_billingSearchQuery.isNotEmpty && _filteredResidentsForBilling.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _filteredResidentsForBilling.map((r) {
+                      final isSelected = _selectedResidentForBilling == r['_id'].toString();
+                      return FilterChip(
+                        label: Text('${r['name']} (${r['phone']})', style: const TextStyle(fontSize: 11)),
+                        selected: isSelected,
+                        onSelected: (sel) {
+                          setState(() {
+                            _selectedResidentForBilling = sel ? r['_id'].toString() : null;
+                            _billingSearchQuery = '';
+                            _filteredResidentsForBilling = [];
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+                if (_selectedResidentForBilling != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: HfColors.primaryLight,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Filtered: ${_residents.firstWhere((r) => r['_id'].toString() == _selectedResidentForBilling, orElse: () => {})['name'] ?? 'Unknown'}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                        ),
+                        InkWell(
+                          onTap: () => setState(() {
+                            _selectedResidentForBilling = null;
+                            _billingSearchQuery = '';
+                            _filteredResidentsForBilling = [];
+                          }),
+                          child: const Icon(Icons.close, size: 16),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -2008,10 +2112,17 @@ class _OwnerHomeState extends State<OwnerHome> {
           ),
         ],
         const SizedBox(height: 12),
-        if (_invoices.isEmpty)
-          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No invoices found.')))
+        if (filteredInvoices.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                _selectedResidentForBilling != null ? 'No invoices for this resident.' : 'No invoices found.',
+              ),
+            ),
+          )
         else
-          ..._invoices.map((inv) {
+          ...filteredInvoices.map((inv) {
             final st = (inv['status'] ?? 'unpaid').toString();
             final canAct = st != 'reversed' && st != 'paid' && st != 'waived';
             final r = inv['residentId'] is Map ? inv['residentId'] : null;
@@ -2025,19 +2136,25 @@ class _OwnerHomeState extends State<OwnerHome> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text((inv['invoiceNumber'] ?? inv['number'] ?? 'INV').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                        Expanded(
+                          child: Text((inv['invoiceNumber'] ?? inv['number'] ?? 'INV').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                        ),
                         buildStatusBadge(
                           st.toUpperCase(),
                           fg: st == 'paid'
                               ? HfColors.success
                               : st == 'reversed'
                                   ? HfColors.textMuted
-                                  : HfColors.warning,
+                                  : st == 'unpaid'
+                                      ? HfColors.danger
+                                      : HfColors.warning,
                           bg: st == 'paid'
                               ? HfColors.successBg
                               : st == 'reversed'
                                   ? const Color(0xFFF1F5F9)
-                                  : HfColors.warningBg,
+                                  : st == 'unpaid'
+                                      ? HfColors.dangerBg
+                                      : HfColors.warningBg,
                         ),
                       ],
                     ),

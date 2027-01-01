@@ -2,6 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import '../core/api_client.dart';
 import '../core/app_theme.dart';
 import '../core/models.dart';
@@ -2280,36 +2283,280 @@ class _OwnerHomeState extends State<OwnerHome> {
 
   Widget _buildPaymentsTab() {
     if (_payments.isEmpty) return const Center(child: Text('No payments recorded yet.'));
+    
     return ListView.builder(
       padding: const EdgeInsets.all(14),
       itemCount: _payments.length,
       itemBuilder: (_, i) {
         final p = _payments[i];
-        final r = p['residentId'] is Map ? p['residentId'] : null;
-        final rev = p['status'] == 'reversed';
+        final resData = p['residentId'] is Map ? p['residentId'] : null;
+        final status = (p['status'] ?? 'pending').toString();
+        final amount = ((p['amountPaise'] as num?) ?? 0) / 100;
+        final mode = (p['mode'] ?? 'cash').toString().toUpperCase();
+        final reference = (p['receiptNumber'] ?? p['_id']).toString();
+
         return Card(
-          margin: const EdgeInsets.only(bottom: 8),
-          child: ListTile(
-            title: Text('${r?['name'] ?? 'Resident'} · ${formatINR(p['amountPaise'] as num?)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-            subtitle: Text('${p['receiptNumber'] ?? ''} · ${p['mode'] ?? ''} · ${formatDate(p['paidAt'] ?? p['createdAt'])}', style: const TextStyle(fontSize: 11)),
-            trailing: rev
-                ? buildStatusBadge('REVERSED', fg: HfColors.textMuted, bg: const Color(0xFFF1F5F9))
-                : TextButton(
-                    onPressed: () async {
-                      try {
-                        await ApiClient.post('/payments/${p['_id']}/reverse', {'reason': 'Reversed by Owner'});
-                        _notify('Payment reversed.');
-                        await _loadSection(_OwnerSection.billing);
-                      } catch (e) {
-                        _notify(e.toString(), isError: true);
-                      }
-                    },
-                    child: const Text('Reverse', style: TextStyle(color: HfColors.danger, fontSize: 12)),
-                  ),
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('RCP-${reference.substring(reference.length > 8 ? reference.length - 8 : 0)}',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                          Text(resData?['name'] ?? 'Unknown', style: const TextStyle(fontSize: 11, color: HfColors.textSecondary)),
+                        ],
+                      ),
+                    ),
+                    buildStatusBadge(
+                      status == 'captured' ? 'CAPTURED' : status == 'reversed' ? 'REVERSED' : 'PENDING',
+                      fg: status == 'captured' ? HfColors.success : status == 'reversed' ? HfColors.danger : HfColors.warning,
+                      bg: status == 'captured' ? HfColors.successBg : status == 'reversed' ? HfColors.dangerBg : HfColors.warningBg,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 8,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Amount', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                        Text(formatINR(amount), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Mode', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                        Text(mode, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Date', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                        Text(formatDate(p['paidAt'] ?? p['createdAt']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _showPaymentReceiptDialog(p),
+                        icon: const Icon(Icons.receipt, size: 14),
+                        label: const Text('Receipt', style: TextStyle(fontSize: 11)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (status == 'captured')
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _reversePaymentDialog(p['_id'].toString(), resData?['name'] ?? 'Resident'),
+                          icon: const Icon(Icons.undo, size: 14),
+                          label: const Text('Reverse', style: TextStyle(fontSize: 11, color: HfColors.danger)),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         );
       },
     );
+  }
+  
+  Future<void> _showPaymentReceiptDialog(Map<String, dynamic> payment) async {
+    final resData = payment['residentId'] is Map ? payment['residentId'] : null;
+    final reference = (payment['receiptNumber'] ?? payment['_id']).toString();
+    final amount = ((payment['amountPaise'] as num?) ?? 0) / 100;
+    final mode = (payment['mode'] ?? 'cash').toString();
+    final date = payment['paidAt'] ?? payment['createdAt'];
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Payment Receipt'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: double.maxFinite,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(border: Border.all(color: HfColors.border), borderRadius: BorderRadius.circular(8)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('PAYMENT RECEIPT', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                    const Divider(),
+                    _buildReceiptRow('Receipt #', 'RCP-${reference.substring(reference.length > 8 ? reference.length - 8 : 0)}'),
+                    _buildReceiptRow('Resident', resData?['name'] ?? 'Unknown'),
+                    _buildReceiptRow('Payment Mode', mode.toUpperCase()),
+                    _buildReceiptRow('Reference', reference.substring(0, 8)),
+                    const Divider(),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Amount Paid', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                          Text(formatINR(amount), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: HfColors.primary)),
+                        ],
+                      ),
+                    ),
+                    const Divider(),
+                    _buildReceiptRow('Date', formatDateTime(date), isSmall: true),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => _downloadReceiptPdf(payment, resData, reference, amount, mode, date),
+            child: const Text('Download PDF'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+  
+  Future<void> _downloadReceiptPdf(
+    Map<String, dynamic> payment,
+    Map<String, dynamic>? resData,
+    String reference,
+    double amount,
+    String mode,
+    dynamic date,
+  ) async {
+    try {
+      final pdf = pw.Document();
+      
+      pdf.addPage(
+        pw.Page(
+          build: (context) {
+            return pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Center(
+                  child: pw.Text(
+                    'PAYMENT RECEIPT',
+                    style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
+                  ),
+                ),
+                pw.SizedBox(height: 20),
+                pw.Text('Receipt Details:', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+                pw.SizedBox(height: 10),
+                pw.Text('Receipt #: RCP-${reference.substring(reference.length > 8 ? reference.length - 8 : 0)}'),
+                pw.Text('Resident: ${resData?['name'] ?? 'Unknown'}'),
+                pw.Text('Payment Mode: ${mode.toUpperCase()}'),
+                pw.Text('Reference: ${reference.substring(0, 8)}'),
+                pw.SizedBox(height: 20),
+                pw.Divider(),
+                pw.SizedBox(height: 10),
+                pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Text('Amount Paid:', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+                    pw.Text('₹${amount.toStringAsFixed(2)}', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+                  ],
+                ),
+                pw.SizedBox(height: 10),
+                pw.Divider(),
+                pw.SizedBox(height: 20),
+                pw.Text('Date: ${formatDateTime(date)}', style: pw.TextStyle(fontSize: 11)),
+                pw.SizedBox(height: 40),
+                pw.Text('This is an electronically generated receipt.', style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
+              ],
+            );
+          },
+        ),
+      );
+      
+      await Printing.sharePdf(
+        bytes: await pdf.save(),
+        filename: 'receipt_${reference.substring(0, 8)}.pdf',
+      );
+      
+      _notify('Receipt PDF shared successfully.');
+    } catch (e) {
+      _notify('Failed to generate PDF: ${e.toString()}', isError: true);
+    }
+  }
+  
+  Widget _buildReceiptRow(String label, String value, {bool isSmall = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontSize: isSmall ? 9 : 11, color: HfColors.textSecondary)),
+          Text(value, style: TextStyle(fontSize: isSmall ? 9 : 11, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+  
+  Future<void> _reversePaymentDialog(String paymentId, String residentName) async {
+    final reasonCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reverse Payment'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Resident: $residentName', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Reason for reversal', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: HfColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Confirm Reversal'),
+          ),
+        ],
+      ),
+    );
+
+    if (ok != true) return;
+
+    try {
+      await ApiClient.post('/payments/$paymentId/reverse', {
+        'reason': reasonCtrl.text.trim(),
+      });
+      _notify('Payment reversed successfully.');
+      await _loadSection(_OwnerSection.billing);
+    } catch (e) {
+      _notify(e.toString(), isError: true);
+    }
   }
 
   Widget _buildExpensesTab() {
@@ -2484,22 +2731,184 @@ class _OwnerHomeState extends State<OwnerHome> {
 
   Widget _buildDepositsTab() {
     if (_deposits.isEmpty) return const Center(child: Text('No security deposits recorded.'));
-    return ListView.builder(
+
+    // Separate held and settled deposits
+    final heldDeposits = _deposits.where((d) => (d['status'] ?? '') != 'settled').toList();
+    final settledDeposits = _deposits.where((d) => (d['status'] ?? '') == 'settled').toList();
+
+    final totalHeld = heldDeposits.fold<num>(0, (sum, d) => sum + ((d['heldAmountPaise'] as num?) ?? (d['amountPaise'] as num?) ?? 0)) / 100;
+    final totalRefunded = settledDeposits.fold<num>(0, (sum, d) => sum + ((d['refundedAmountPaise'] as num?) ?? 0)) / 100;
+
+    return ListView(
       padding: const EdgeInsets.all(14),
-      itemCount: _deposits.length,
-      itemBuilder: (_, i) {
-        final d = _deposits[i];
-        final r = d['residentId'] is Map ? d['residentId'] : null;
-        return Card(
-          margin: const EdgeInsets.only(bottom: 8),
-          child: ListTile(
-            title: Text((r?['name'] ?? 'Resident').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text('${d['status'] ?? 'held'} · Liability (not income)', style: const TextStyle(fontSize: 11)),
-            trailing: Text(formatINR(d['amountPaise'] as num? ?? d['heldPaise'] as num?), style: const TextStyle(fontWeight: FontWeight.w700)),
+      children: [
+        // Summary
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('SECURITY DEPOSITS HELD (LIABILITY)', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(formatINR(totalHeld), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                    Text('(${heldDeposits.length} pending)', style: const TextStyle(fontSize: 9, color: HfColors.textSecondary)),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('TOTAL REFUNDED (SETTLED)', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(formatINR(totalRefunded), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                    Text('(${settledDeposits.length} completed)', style: const TextStyle(fontSize: 9, color: HfColors.textSecondary)),
+                  ],
+                ),
+              ],
+            ),
           ),
-        );
-      },
+        ),
+        const SizedBox(height: 12),
+        // Deposits list
+        ..._deposits.map((dep) {
+          final resData = dep['residentId'] is Map ? dep['residentId'] : null;
+          final hostelData = dep['hostelId'] is Map ? dep['hostelId'] : null;
+          final status = (dep['status'] ?? 'held').toString();
+          final held = ((dep['heldAmountPaise'] as num?) ?? (dep['amountPaise'] as num?) ?? 0) / 100;
+          final deductions = ((dep['deductionsPaise'] as num?) ?? 0) / 100;
+          final refunded = ((dep['refundedAmountPaise'] as num?) ?? 0) / 100;
+
+          return Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(resData?['name'] ?? 'Unknown', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                            Text(hostelData?['name'] ?? '', style: const TextStyle(fontSize: 10, color: HfColors.textSecondary)),
+                          ],
+                        ),
+                      ),
+                      buildStatusBadge(
+                        status == 'settled' ? 'SETTLED' : 'HELD',
+                        fg: status == 'settled' ? HfColors.success : HfColors.warning,
+                        bg: status == 'settled' ? HfColors.successBg : HfColors.warningBg,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Held', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                          Text(formatINR(held), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11)),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Deductions', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                          Text(
+                            formatINR(deductions),
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11, color: deductions > 0 ? HfColors.danger : HfColors.textPrimary),
+                          ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Refunded', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                          Text(
+                            formatINR(refunded),
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11, color: refunded > 0 ? HfColors.success : HfColors.textPrimary),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  if (status == 'held')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: SizedBox(
+                        width: double.maxFinite,
+                        child: FilledButton(
+                          onPressed: () => _settleDepositDialog(dep['_id'].toString(), resData?['name'] ?? 'Resident', held),
+                          child: const Text('Settle Deposit', style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ],
     );
+  }
+
+  Future<void> _settleDepositDialog(String depositId, String residentName, num totalHeld) async {
+    final deductionCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Settle Deposit'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Resident: $residentName', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+              Text('Total Held: ${formatINR(totalHeld)}', style: const TextStyle(fontSize: 12, color: HfColors.textSecondary)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: deductionCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Deductions (₹)', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Reason (optional)', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Settle')),
+        ],
+      ),
+    );
+
+    if (ok != true) return;
+
+    try {
+      await ApiClient.patch('/deposits/$depositId/settle', {
+        'deductionsPaise': (num.tryParse(deductionCtrl.text.trim()) ?? 0) * 100,
+        'reason': reasonCtrl.text.trim(),
+      });
+      _notify('Deposit settled successfully.');
+      await _loadSection(_OwnerSection.billing);
+    } catch (e) {
+      _notify(e.toString(), isError: true);
+    }
   }
 
   Widget _buildRemindersTab() {
@@ -2529,9 +2938,25 @@ class _OwnerHomeState extends State<OwnerHome> {
 
   Widget _buildFinancialReportTab() {
     final fr = _financialReport ?? {};
+    
+    // Calculate metrics
+    final totalBilled = ((fr['billedPaise'] as num?) ?? (fr['totalBilledPaise'] as num?) ?? 0) / 100;
+    final totalCollected = ((fr['collectedPaise'] as num?) ?? (fr['totalCollectedPaise'] as num?) ?? 0) / 100;
+    final pendingDues = totalBilled - totalCollected;
+    final totalExpenses = ((fr['expensesPaise'] as num?) ?? (fr['totalExpensesPaise'] as num?) ?? 0) / 100;
+    final netOperating = totalCollected - totalExpenses;
+    
+    // Group expenses by category
+    final expensesByCategory = <String, num>{};
+    for (final exp in _expenses) {
+      final category = (exp['category'] ?? 'other').toString();
+      expensesByCategory[category] = (expensesByCategory[category] ?? 0) + ((exp['amountPaise'] as num?) ?? 0) / 100;
+    }
+    
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
+        // Summary Cards
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -2539,16 +2964,84 @@ class _OwnerHomeState extends State<OwnerHome> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('Financial Summary Report', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                const SizedBox(height: 10),
-                _summaryRow('Total Billed', formatINR(fr['billedPaise'] as num? ?? fr['totalBilledPaise'] as num?)),
-                _summaryRow('Total Collected', formatINR(fr['collectedPaise'] as num? ?? fr['totalCollectedPaise'] as num?), valueColor: HfColors.success),
-                _summaryRow('Total Expenses', formatINR(fr['expensesPaise'] as num? ?? fr['totalExpensesPaise'] as num?), valueColor: HfColors.danger),
-                _summaryRow('Security Deposits Held', formatINR(fr['depositsHeldPaise'] as num?)),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    _buildReportMetricBox('Total Billed', formatINR(totalBilled), HfColors.primary),
+                    _buildReportMetricBox('Rent Collected', formatINR(totalCollected), HfColors.success),
+                    _buildReportMetricBox('Pending Dues', formatINR(pendingDues), HfColors.danger),
+                    _buildReportMetricBox('Net Operating', formatINR(netOperating), HfColors.info),
+                  ],
+                ),
               ],
             ),
           ),
         ),
+        const SizedBox(height: 14),
+        // Expenses by Category
+        if (expensesByCategory.isNotEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Expenses by Category', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: expensesByCategory.entries.map((e) {
+                      return _buildExpenseCategoryBox(e.key.toUpperCase(), formatINR(e.value));
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+          ),
       ],
+    );
+  }
+  
+  Widget _buildReportMetricBox(String label, String value, Color color) {
+    return Container(
+      width: 100,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontSize: 9, color: color, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Text(value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+  
+  Widget _buildExpenseCategoryBox(String category, String amount) {
+    return Container(
+      width: 100,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: HfColors.primaryLight,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: HfColors.primaryBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(category, style: const TextStyle(fontSize: 9, color: HfColors.primary, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Text(amount, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+        ],
+      ),
     );
   }
 
@@ -2661,60 +3154,235 @@ class _OwnerHomeState extends State<OwnerHome> {
         final l = _leaves[i];
         final st = (l['status'] ?? 'pending').toString();
         final r = l['residentId'] is Map ? l['residentId'] : null;
+        final fromDate = formatDate(l['fromDate']);
+        final toDate = formatDate(l['toDate']);
+        final reason = (l['reason'] ?? '').toString();
+        final guardianNotified = l['guardianNotified'] == true;
+        
         return Card(
-          margin: const EdgeInsets.only(bottom: 10),
+          margin: const EdgeInsets.only(bottom: 12),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Header with name and status
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text((r?['name'] ?? 'Resident').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                    buildStatusBadge(st.toUpperCase(), fg: HfColors.info, bg: HfColors.infoBg),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text((r?['name'] ?? 'Resident').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                          if (guardianNotified)
+                            const Text('Guardian Notified', style: TextStyle(fontSize: 9, color: HfColors.success, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                    buildStatusBadge(
+                      st == 'pending' ? 'PENDING' : st == 'approved' ? 'APPROVED' : st == 'rejected' ? 'REJECTED' : st == 'returned' ? 'RETURNED' : st == 'cancelled' ? 'CANCELLED' : st.toUpperCase(),
+                      fg: st == 'approved' ? HfColors.success : st == 'pending' ? HfColors.info : st == 'rejected' ? HfColors.danger : HfColors.textSecondary,
+                      bg: st == 'approved' ? HfColors.successBg : st == 'pending' ? HfColors.infoBg : st == 'rejected' ? HfColors.dangerBg : const Color(0xFFF1F5F9),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text('${formatDate(l['fromDate'])} → ${formatDate(l['toDate'])} · ${l['reason'] ?? ''}', style: const TextStyle(fontSize: 12, color: HfColors.textSecondary)),
-                if (st == 'pending') ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
+                const SizedBox(height: 10),
+                
+                // Dates and reason
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 14,
+                      runSpacing: 8,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Dates', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                            Text('$fromDate → $toDate', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: HfColors.textPrimary)),
+                          ],
+                        ),
+                        if (reason.isNotEmpty)
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Reason', style: TextStyle(fontSize: 9, color: HfColors.textMuted, fontWeight: FontWeight.w600)),
+                              Text(reason, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600), maxLines: 2, overflow: TextOverflow.ellipsis),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                
+                // Actions based on status
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (st == 'pending') ...[
                       FilledButton(
-                        onPressed: () async {
-                          try {
-                            await ApiClient.patch('/leaves/${l['_id']}/decision', {'status': 'approved'});
-                            _notify('Leave approved.');
-                            await _loadSection(_OwnerSection.ops);
-                          } catch (e) {
-                            _notify(e.toString(), isError: true);
-                          }
-                        },
-                        child: const Text('Approve', style: TextStyle(fontSize: 12)),
+                        onPressed: () => _approveLeaveDialog(l['_id'].toString(), r?['name'] ?? 'Resident'),
+                        child: const Text('Approve', style: TextStyle(fontSize: 11)),
                       ),
-                      const SizedBox(width: 8),
                       OutlinedButton(
-                        onPressed: () async {
-                          try {
-                            await ApiClient.patch('/leaves/${l['_id']}/decision', {'status': 'rejected', 'rejectionReason': 'Denied by Owner'});
-                            _notify('Leave rejected.');
-                            await _loadSection(_OwnerSection.ops);
-                          } catch (e) {
-                            _notify(e.toString(), isError: true);
-                          }
-                        },
-                        child: const Text('Reject', style: TextStyle(fontSize: 12, color: HfColors.danger)),
+                        onPressed: () => _rejectLeaveDialog(l['_id'].toString(), r?['name'] ?? 'Resident'),
+                        child: const Text('Reject', style: TextStyle(fontSize: 11, color: HfColors.danger)),
                       ),
+                    ] else if (st == 'approved' && l['returnedAt'] == null) ...[
+                      FilledButton(
+                        onPressed: () => _markLeaveReturned(l['_id'].toString(), r?['name'] ?? 'Resident'),
+                        child: const Text('Mark Returned', style: TextStyle(fontSize: 11)),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => _cancelLeaveDialog(l['_id'].toString(), r?['name'] ?? 'Resident'),
+                        child: const Text('Cancel', style: TextStyle(fontSize: 11)),
+                      ),
+                    ] else if (st == 'returned') ...[
+                      const SizedBox(height: 0),
                     ],
-                  ),
-                ],
+                  ],
+                ),
               ],
             ),
           ),
         );
       },
     );
+  }
+
+  Future<void> _approveLeaveDialog(String leaveId, String residentName) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Approve Leave'),
+        content: Text('Approve leave for $residentName? Guardian will be notified.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Approve')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    
+    try {
+      await ApiClient.patch('/leaves/$leaveId/decision', {'status': 'approved'});
+      _notify('Leave approved.');
+      await _loadSection(_OwnerSection.ops);
+    } catch (e) {
+      _notify(e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _rejectLeaveDialog(String leaveId, String residentName) async {
+    final reasonCtrl = TextEditingController();
+    
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reject Leave'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Reject leave for $residentName?', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: reasonCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Rejection reason (optional)', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: HfColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reject'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    
+    try {
+      await ApiClient.patch('/leaves/$leaveId/decision', {
+        'status': 'rejected',
+        'rejectionReason': reasonCtrl.text.trim(),
+      });
+      _notify('Leave rejected.');
+      await _loadSection(_OwnerSection.ops);
+    } catch (e) {
+      _notify(e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _markLeaveReturned(String leaveId, String residentName) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Mark Returned'),
+        content: Text('Mark $residentName as returned from leave?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Mark Returned')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    
+    try {
+      await ApiClient.post('/leaves/$leaveId/returned', {});
+      _notify('Resident marked as returned.');
+      await _loadSection(_OwnerSection.ops);
+    } catch (e) {
+      _notify(e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _cancelLeaveDialog(String leaveId, String residentName) async {
+    final reasonCtrl = TextEditingController();
+    
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel Leave'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Cancel leave for $residentName?', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: reasonCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Cancellation reason (optional)', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: HfColors.warning),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel Leave'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    
+    try {
+      await ApiClient.post('/leaves/$leaveId/cancel', {
+        'reason': reasonCtrl.text.trim(),
+      });
+      _notify('Leave cancelled.');
+      await _loadSection(_OwnerSection.ops);
+    } catch (e) {
+      _notify(e.toString(), isError: true);
+    }
   }
 
   Widget _buildGateTab() {
@@ -3427,6 +4095,7 @@ class _OwnerHomeState extends State<OwnerHome> {
     final planObj = org['planId'] is Map ? org['planId'] as Map : null;
     final usage = _subscription?['usage'] as Map<String, dynamic>? ?? {};
     final plans = _asList(_subscription?['plans']);
+    final paymentHistory = _asList(_subscription?['paymentHistory']);
     final currentPlanCode = (planObj?['code'] ?? 'trial').toString();
     final currentPlanName = (planObj?['name'] ?? 'Trial').toString();
     final maxHostels = (usage['hostelLimit'] as num?)?.toInt() ?? 1;
@@ -3593,6 +4262,55 @@ class _OwnerHomeState extends State<OwnerHome> {
             ),
           );
         }),
+        if (paymentHistory.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          const Text('Subscription Payment History', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: DataTable(
+                  columnSpacing: 16,
+                  dataRowHeight: 48,
+                  headingRowHeight: 40,
+                  columns: const [
+                    DataColumn(label: Text('DATE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
+                    DataColumn(label: Text('PLAN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
+                    DataColumn(label: Text('AMOUNT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
+                    DataColumn(label: Text('STATUS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
+                  ],
+                  rows: paymentHistory.take(10).map((payment) {
+                    final date = formatDate(payment['createdAt']);
+                    final plan = (payment['planName'] ?? payment['planId'] ?? 'N/A').toString();
+                    final amount = formatINR(payment['amountPaise'] as num?);
+                    final status = (payment['status'] ?? 'pending').toString().toUpperCase();
+                    final statusColor = status == 'SUCCESS' ? HfColors.success : status == 'FAILED' ? HfColors.danger : HfColors.warning;
+                    
+                    return DataRow(cells: [
+                      DataCell(Text(date, style: const TextStyle(fontSize: 12))),
+                      DataCell(Text(plan, style: const TextStyle(fontSize: 12))),
+                      DataCell(Text(amount, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+                      DataCell(
+                        buildStatusBadge(status, fg: statusColor, bg: statusColor.withOpacity(0.1))
+                      ),
+                    ]);
+                  }).toList(),
+                ),
+              ),
+            ),
+          ),
+          if (paymentHistory.length > 10) ...[
+            const SizedBox(height: 8),
+            Center(
+              child: Text(
+                'Showing latest 10 of ${paymentHistory.length} payments',
+                style: const TextStyle(fontSize: 11, color: HfColors.textMuted),
+              ),
+            ),
+          ],
+        ],
       ],
     );
   }

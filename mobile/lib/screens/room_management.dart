@@ -83,13 +83,27 @@ class _RoomManagementScreenState extends State<RoomManagementScreen> {
           rooms.add(RoomModel.fromJson(r));
         }
       }
-      final usage = res['planUsage'];
+      
+      // Extract bed stats from response
+      final stats = res['stats'] as Map<String, dynamic>? ?? {};
+      final planUsage = res['planUsage'] as Map<String, dynamic>? ?? {};
+      
+      // Merge stats and planUsage into bedLimitInfo
+      final mergedInfo = {
+        ...planUsage,
+        'vacantBeds': stats['vacant'] ?? 0,
+        'occupiedBeds': stats['occupied'] ?? 0,
+        'maintenanceBeds': stats['maintenance'] ?? 0,
+        'reservedBeds': stats['reserved'] ?? 0,
+        'onNoticeBeds': stats['on_notice'] ?? 0,
+        'totalBeds': stats['total'] ?? 0,
+        'usedBeds': (stats['occupied'] as int? ?? 0) + (stats['on_notice'] as int? ?? 0) + (stats['reserved'] as int? ?? 0),
+      };
+      
       if (mounted) {
         setState(() {
           _rooms = rooms;
-          if (usage is Map<String, dynamic>) {
-            _bedLimitInfo = BedLimitInfo.fromJson(usage);
-          }
+          _bedLimitInfo = BedLimitInfo.fromJson(mergedInfo);
         });
       }
     } catch (e) {
@@ -331,7 +345,7 @@ class _RoomManagementScreenState extends State<RoomManagementScreen> {
                     FilledButton.icon(
                       onPressed: _createRoom,
                       icon: const Icon(Icons.add),
-                      label: const Text('Add Room'),
+                      label: const Text('Add Room & Beds'),
                     ),
                   ],
                 ),
@@ -355,18 +369,16 @@ class _RoomManagementScreenState extends State<RoomManagementScreen> {
                 ),
                 const SizedBox(height: 8),
                 if (_bedLimitInfo != null)
-                  Chip(
-                    label: Text(
-                      bedUsageText,
-                      style: TextStyle(
-                        color: _bedLimitInfo!.remainingBeds <= 0
-                            ? Colors.red
-                            : Colors.black,
-                      ),
-                    ),
-                    backgroundColor: _bedLimitInfo!.remainingBeds <= 0
-                        ? Colors.red.shade50
-                        : Colors.blue.shade50,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _buildKpiBadge('Vacant', '${_bedLimitInfo!.vacantBeds}', Colors.green.shade600),
+                      _buildKpiBadge('Reserved', '${_bedLimitInfo!.reservedBeds}', Colors.orange.shade600),
+                      _buildKpiBadge('Occupant', '${_bedLimitInfo!.occupiedBeds}', Colors.blue.shade600),
+                      _buildKpiBadge('On Notice', '${_bedLimitInfo!.onNoticeBeds}', Colors.purple.shade600),
+                      _buildKpiBadge('Maintenance', '${_bedLimitInfo!.maintenanceBeds}', Colors.red.shade600),
+                    ],
                   ),
               ],
             ),
@@ -497,6 +509,25 @@ class _RoomManagementScreenState extends State<RoomManagementScreen> {
       ),
     );
   }
+
+  Widget _buildKpiBadge(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        border: Border.all(color: color),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(value, style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 14)),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 12, color: color)),
+        ],
+      ),
+    );
+  }
 }
 
 class _RoomCreationDialog extends StatefulWidget {
@@ -537,50 +568,88 @@ class _RoomCreationDialogState extends State<_RoomCreationDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Create New Room'),
+      title: const Text('Add Room & Beds (BED-1)'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          spacing: 12,
           children: [
-            TextField(
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Floor', border: OutlineInputBorder()),
-              onChanged: (v) => _floor = int.tryParse(v) ?? 1,
-              controller: TextEditingController(text: _floor.toString()),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Floor', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
+                      const SizedBox(height: 6),
+                      TextField(
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                        onChanged: (v) => _floor = int.tryParse(v) ?? 1,
+                        controller: TextEditingController(text: _floor.toString()),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Room Number', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
+                      const SizedBox(height: 6),
+                      TextField(
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                        onChanged: (v) => _number = int.tryParse(v) ?? 1,
+                        controller: TextEditingController(text: _number.toString()),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            TextField(
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Room Number', border: OutlineInputBorder()),
-              onChanged: (v) => _number = int.tryParse(v) ?? 1,
-              controller: TextEditingController(text: _number.toString()),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Sharing (beds)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
+                      const SizedBox(height: 6),
+                      TextField(
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                        onChanged: (v) => _sharing = int.tryParse(v) ?? 1,
+                        controller: TextEditingController(text: _sharing.toString()),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Monthly Rent (₹)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.black54)),
+                      const SizedBox(height: 6),
+                      TextField(
+                        keyboardType: TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                        onChanged: (v) => _baseRent = num.tryParse(v) ?? 0,
+                        controller: TextEditingController(text: _baseRent.toString()),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            TextField(
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Sharing (beds)', border: OutlineInputBorder()),
-              onChanged: (v) => _sharing = int.tryParse(v) ?? 1,
-              controller: TextEditingController(text: _sharing.toString()),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              keyboardType: TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Base Rent (INR)', border: OutlineInputBorder()),
-              onChanged: (v) => _baseRent = num.tryParse(v) ?? 0,
-              controller: TextEditingController(text: _baseRent.toString()),
-            ),
-            const SizedBox(height: 10),
             CheckboxListTile(
-              title: const Text('AC Available'),
+              title: const Text('Air Conditioned (AC)', style: TextStyle(fontSize: 12)),
               value: _hasAc,
               onChanged: (v) => setState(() => _hasAc = v ?? false),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Beds to Create', border: OutlineInputBorder()),
-              onChanged: (v) => _beds = int.tryParse(v) ?? 1,
-              controller: TextEditingController(text: _beds.toString()),
+              contentPadding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
             ),
           ],
         ),
@@ -603,7 +672,7 @@ class _RoomCreationDialogState extends State<_RoomCreationDialog> {
                       baseRentPaise: _baseRent * 100,
                       hasAc: _hasAc,
                       amenities: _amenities,
-                      bedsToAdd: _beds,
+                      bedsToAdd: _sharing,
                     );
                     await widget.onSubmit(form);
                   } finally {
@@ -616,7 +685,7 @@ class _RoomCreationDialogState extends State<_RoomCreationDialog> {
                   width: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Create'),
+              : const Text('Create Room'),
         ),
       ],
     );

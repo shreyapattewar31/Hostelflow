@@ -43,7 +43,7 @@ router.get(
   })
 );
 
-/* Create or update a plan */
+/* Create a plan */
 router.post(
   "/plans",
   asyncHandler(async (req, res) => {
@@ -58,6 +58,14 @@ router.post(
       features: z.array(z.string()).default([]),
     });
     const data = schema.parse(req.body);
+    
+    // Check if plan code already exists
+    const existing = await Plan.findOne({ code: data.code });
+    if (existing) {
+      res.status(400).json({ error: "Plan code already exists" });
+      return;
+    }
+    
     if (!data.isCustomPricing && data.bedLimit === 0) {
       res.status(400).json({ error: "Bed limit must be at least 1 (or -1 for configurable Enterprise limits)." });
       return;
@@ -67,19 +75,165 @@ router.post(
       priceMonthlyPaise: data.isCustomPricing ? 0 : data.priceMonthlyPaise,
       customPricingLabel: data.isCustomPricing ? (data.customPricingLabel || "Custom Quote") : undefined,
     };
-    const plan = await Plan.findOneAndUpdate({ code: data.code }, payload, {
-      upsert: true,
-      new: true,
-    });
+    const plan = await Plan.create(payload);
     await logAudit({
       userId: req.auth!.userId,
       userName: req.auth!.name,
-      action: "PLAN_SAVED",
+      action: "PLAN_CREATED",
       entity: "plan",
       entityId: plan._id.toString(),
       after: { code: plan.code, name: plan.name, isCustomPricing: plan.isCustomPricing, bedLimit: plan.bedLimit },
     });
     res.status(201).json({ plan });
+  })
+);
+
+/* Update a plan by ID */
+router.put(
+  "/plans/:id",
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      code: z.string().min(2).optional(),
+      name: z.string().min(2).optional(),
+      priceMonthlyPaise: z.number().int().min(0).optional(),
+      isCustomPricing: z.boolean().optional(),
+      customPricingLabel: z.string().trim().max(40).optional(),
+      bedLimit: z.number().int().min(-1).optional(),
+      hostelLimit: z.number().int().min(-1).optional(),
+      features: z.array(z.string()).optional(),
+    });
+    const updates = schema.parse(req.body);
+    
+    const plan = await Plan.findById(req.params.id);
+    if (!plan) {
+      res.status(404).json({ error: "Plan not found" });
+      return;
+    }
+    
+    const before = {
+      code: plan.code,
+      name: plan.name,
+      priceMonthlyPaise: plan.priceMonthlyPaise,
+      isCustomPricing: plan.isCustomPricing,
+      bedLimit: plan.bedLimit,
+      hostelLimit: plan.hostelLimit,
+    };
+    
+    // Update allowed fields
+    if (updates.name !== undefined) plan.name = updates.name;
+    if (updates.priceMonthlyPaise !== undefined) {
+      plan.priceMonthlyPaise = updates.isCustomPricing ? 0 : updates.priceMonthlyPaise;
+    }
+    if (updates.isCustomPricing !== undefined) {
+      plan.isCustomPricing = updates.isCustomPricing;
+      plan.priceMonthlyPaise = updates.isCustomPricing ? 0 : plan.priceMonthlyPaise;
+      plan.customPricingLabel = updates.isCustomPricing ? (updates.customPricingLabel || "Custom Quote") : undefined;
+    }
+    if (updates.bedLimit !== undefined) plan.bedLimit = updates.bedLimit;
+    if (updates.hostelLimit !== undefined) plan.hostelLimit = updates.hostelLimit;
+    if (updates.features !== undefined) plan.features = updates.features;
+    
+    // Note: code is intentionally NOT updated (immutable to prevent issues)
+    
+    await plan.save();
+    
+    await logAudit({
+      userId: req.auth!.userId,
+      userName: req.auth!.name,
+      action: "PLAN_UPDATED",
+      entity: "plan",
+      entityId: plan._id.toString(),
+      before,
+      after: {
+        code: plan.code,
+        name: plan.name,
+        priceMonthlyPaise: plan.priceMonthlyPaise,
+        isCustomPricing: plan.isCustomPricing,
+        bedLimit: plan.bedLimit,
+        hostelLimit: plan.hostelLimit,
+      },
+    });
+    
+    res.json({ plan });
+  })
+);
+
+/* Delete a plan by ID (with protections) */
+router.delete(
+  "/plans/:id",
+  asyncHandler(async (req, res) => {
+    const plan = await Plan.findById(req.params.id);
+    if (!plan) {
+      res.status(404).json({ error: "Plan not found" });
+      return;
+    }
+    
+    // Protect system plans
+    const systemPlans = ["trial", "starter", "growth", "business", "enterprise"];
+    if (systemPlans.includes(plan.code.toLowerCase())) {
+      res.status(400).json({ error: "Cannot delete essential system plans" });
+      return;
+    }
+    
+    // Check if plan is in use
+    const usageCount = await Organisation.countDocuments({ planId: plan._id });
+    if (usageCount > 0) {
+      res.status(400).json({
+        error: "Cannot delete plans assigned to organisations. Deactivate instead.",
+        orgsUsingPlan: usageCount,
+      });
+      return;
+    }
+    
+    const deletedPlan = await Plan.findByIdAndDelete(plan._id);
+    
+    await logAudit({
+      userId: req.auth!.userId,
+      userName: req.auth!.name,
+      action: "PLAN_DELETED",
+      entity: "plan",
+      entityId: plan._id.toString(),
+      after: { code: plan.code, name: plan.name },
+    });
+    
+    res.json({ message: "Plan deleted successfully", plan: deletedPlan });
+  })
+);
+
+/* Deactivate a plan (PATCH) - hide from new purchases but preserve subscriptions */
+router.patch(
+  "/plans/:id",
+  asyncHandler(async (req, res) => {
+    const schema = z.object({
+      isActive: z.boolean().optional(),
+    });
+    const updates = schema.parse(req.body);
+    
+    const plan = await Plan.findById(req.params.id);
+    if (!plan) {
+      res.status(404).json({ error: "Plan not found" });
+      return;
+    }
+    
+    const before = { active: plan.active ?? true };
+    
+    if (updates.isActive !== undefined) {
+      plan.active = updates.isActive;
+    }
+    
+    await plan.save();
+    
+    await logAudit({
+      userId: req.auth!.userId,
+      userName: req.auth!.name,
+      action: updates.isActive === false ? "PLAN_DEACTIVATED" : "PLAN_ACTIVATED",
+      entity: "plan",
+      entityId: plan._id.toString(),
+      before,
+      after: { active: plan.active },
+    });
+    
+    res.json({ message: `Plan ${updates.isActive === false ? "deactivated" : "activated"} successfully`, plan });
   })
 );
 

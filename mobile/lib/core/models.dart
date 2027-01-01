@@ -239,17 +239,32 @@ class BedLimitInfo {
   final int usedBeds;
   final int totalBeds;
   final int remainingBeds;
+  final int vacantBeds;
+  final int occupiedBeds;
+  final int maintenanceBeds;
+  final int reservedBeds;
+  final int onNoticeBeds;
 
   const BedLimitInfo({
     required this.usedBeds,
     required this.totalBeds,
     required this.remainingBeds,
+    this.vacantBeds = 0,
+    this.occupiedBeds = 0,
+    this.maintenanceBeds = 0,
+    this.reservedBeds = 0,
+    this.onNoticeBeds = 0,
   });
 
   factory BedLimitInfo.fromJson(Map<String, dynamic> json) => BedLimitInfo(
         usedBeds: (json['usedBeds'] as num? ?? 0).toInt(),
         totalBeds: (json['totalBeds'] as num? ?? 0).toInt(),
         remainingBeds: (json['remainingBeds'] as num? ?? 0).toInt(),
+        vacantBeds: (json['vacantBeds'] as num? ?? 0).toInt(),
+        occupiedBeds: (json['occupiedBeds'] as num? ?? 0).toInt(),
+        maintenanceBeds: (json['maintenanceBeds'] as num? ?? 0).toInt(),
+        reservedBeds: (json['reservedBeds'] as num? ?? 0).toInt(),
+        onNoticeBeds: (json['onNoticeBeds'] as num? ?? 0).toInt(),
       );
 }
 

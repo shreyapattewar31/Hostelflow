@@ -408,6 +408,7 @@ router.get(
 
     // Compute currently out list: residents whose latest log is "exit" and status is active/on_notice
     // Excludes moved_out residents to prevent them from appearing in guard monitoring displays
+    // Since logs are sorted by { at: -1 } (newest first), first occurrence per resident is the latest
     const latestByResident = new Map<string, typeof logs[number]>();
     for (const log of logs) {
       const rid = (log.residentId as unknown as { _id: Types.ObjectId })?._id?.toString();
@@ -417,6 +418,7 @@ router.get(
     }
     const currentlyOut = Array.from(latestByResident.values()).filter((l) => {
       const residentStatus = (l.residentId as unknown as { status?: string })?.status;
+      // Only residents who have latest direction as "exit" are out
       return l.direction === "exit" && residentStatus !== "moved_out";
     });
 

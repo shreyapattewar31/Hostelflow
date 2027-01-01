@@ -422,7 +422,7 @@ export function OperationsView({ hostelId, role }: { hostelId: string; role: str
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {subTab === "complaints" && role !== "guard" && (
+          {subTab === "complaints" && role === "resident" && (
             <button
               onClick={() => {
                 setComplaintForm({ residentId: residents[0]?._id || "", category: "plumbing", priority: "medium", title: "", description: "" });

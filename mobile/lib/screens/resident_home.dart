@@ -32,10 +32,13 @@ class _ResidentHomeState extends State<ResidentHome> {
   Map<String, dynamic>? _menu;
   List<Map<String, dynamic>> _optOuts = [];
   int _cutoffHour = 20;
+  late String _optOutDateStr;
 
   @override
   void initState() {
     super.initState();
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    _optOutDateStr = '${tomorrow.year}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}';
     _loadAll();
   }
 
@@ -470,6 +473,44 @@ class _ResidentHomeState extends State<ResidentHome> {
     return '$h12:00 $period';
   }
 
+  Future<void> _downloadInvoicePdf(Map<String, dynamic> inv) async {
+    try {
+      final invoiceNumber = (inv['invoiceNumber'] ?? 'Invoice').toString();
+      final period = (inv['period'] ?? '').toString();
+      final total = ((inv['totalPaise'] as num?) ?? 0) / 100;
+      final paid = ((inv['paidPaise'] as num?) ?? 0) / 100;
+      final due = (total - paid).clamp(0, total);
+
+      await PdfService.downloadInvoicePdf(
+        invoiceNumber: invoiceNumber,
+        hostelName: widget.session.org?.name ?? 'Hostel',
+        residentName: widget.session.user.name,
+        period: period,
+        totalAmount: formatINR(total),
+        paidAmount: formatINR(paid),
+        dueAmount: formatINR(due),
+        items: [
+          {
+            'description': 'Rent',
+            'amount': formatINR(total),
+          },
+        ],
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Invoice PDF downloaded successfully!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to download: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
   Future<void> _viewReceipt(String paymentId) async {
     try {
       final data = await ApiClient.get('/payments/$paymentId/receipt');
@@ -565,8 +606,8 @@ class _ResidentHomeState extends State<ResidentHome> {
                     };
                   }).toList();
 
-                  final pdfPath = await PdfService.generateReceiptPdf(
-                    receiptNo: rcptNo,
+                  await PdfService.downloadReceiptPdf(
+                    receiptNumber: rcptNo,
                     hostelName: (hostel?['name'] ?? 'Hostel').toString(),
                     residentName: widget.session.user.name,
                     amount: amountText,
@@ -579,7 +620,7 @@ class _ResidentHomeState extends State<ResidentHome> {
 
                   if (ctx.mounted) {
                     ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(content: Text('Receipt saved: $pdfPath')),
+                      const SnackBar(content: Text('Receipt PDF downloaded successfully!')),
                     );
                   }
                 } catch (e) {
@@ -856,7 +897,7 @@ class _ResidentHomeState extends State<ResidentHome> {
                           '${inv['invoiceNumber']} (${inv['period']})',
                           style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: isReversed ? HfColors.textMuted : HfColors.textPrimary),
                         ),
-                        const SizedBox(height: 3),
+                        const SizedBox(height: 4),
                         Text(
                           isReversed
                               ? 'Reversed · ${inv['reversedReason'] ?? 'No longer payable'}'
@@ -883,6 +924,12 @@ class _ResidentHomeState extends State<ResidentHome> {
                         status.toUpperCase(),
                         fg: status == 'paid' ? HfColors.success : isReversed ? HfColors.textMuted : HfColors.warning,
                         bg: status == 'paid' ? HfColors.successBg : isReversed ? const Color(0xFFF1F5F9) : HfColors.warningBg,
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () => _downloadInvoicePdf(inv),
+                        icon: const Icon(Icons.download_rounded, size: 14),
+                        label: const Text('Download', style: TextStyle(fontSize: 10)),
                       ),
                     ],
                   ),
@@ -1068,9 +1115,6 @@ class _ResidentHomeState extends State<ResidentHome> {
 
   Widget _buildCommunity() {
     final days = (_menu?['days'] as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().toList();
-    final twoDaysOut = DateTime.now().add(const Duration(days: 2));
-    final optOutDateStr =
-        '${twoDaysOut.year}-${twoDaysOut.month.toString().padLeft(2, '0')}-${twoDaysOut.day.toString().padLeft(2, '0')}';
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -1118,24 +1162,104 @@ class _ResidentHomeState extends State<ResidentHome> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Meal Opt-Out for $optOutDateStr',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                const SizedBox(height: 2),
-                Text('Cutoff: ${_fmtHour12h(_cutoffHour)} the evening before',
-                    style: const TextStyle(fontSize: 12, color: HfColors.textMuted)),
-                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Meal Opt-Out', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                          const SizedBox(height: 2),
+                          Text('Cutoff: ${_fmtHour12h(_cutoffHour)} the evening before',
+                              style: const TextStyle(fontSize: 12, color: HfColors.textMuted)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                // Date picker row
+                Row(
+                  children: [
+                    const Text('Opt-out date:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: DateTime.parse(_optOutDateStr),
+                            firstDate: DateTime.now(),
+                            lastDate: DateTime.now().add(const Duration(days: 90)),
+                          );
+                          if (picked != null && mounted) {
+                            setState(() {
+                              _optOutDateStr = '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                            });
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: HfColors.border),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(_optOutDateStr, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              const Icon(Icons.calendar_today_outlined, size: 18, color: HfColors.primary),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                // Meal buttons
+                const Text('Select meals to skip:', style: TextStyle(fontSize: 12, color: HfColors.textMuted)),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
+                  runSpacing: 8,
                   children: ['breakfast', 'lunch', 'dinner'].map((meal) {
                     final optedOut = _optOuts.any(
-                      (o) => o['date']?.toString() == optOutDateStr && o['meal']?.toString() == meal,
+                      (o) => o['date']?.toString() == _optOutDateStr && o['meal']?.toString() == meal,
                     );
-                    return FilterChip(
-                      label: Text('${meal[0].toUpperCase()}${meal.substring(1)}', style: const TextStyle(fontSize: 12)),
-                      selected: optedOut,
-                      selectedColor: HfColors.warningBg,
-                      checkmarkColor: HfColors.warning,
-                      onSelected: (_) => _toggleMealOptOut(optOutDateStr, meal),
+                    final mealLabel = '${meal[0].toUpperCase()}${meal.substring(1)}';
+                    
+                    return GestureDetector(
+                      onTap: () => _toggleMealOptOut(_optOutDateStr, meal),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: optedOut ? const Color(0xFFFEF3C7) : Colors.transparent,
+                          border: Border.all(
+                            color: optedOut ? HfColors.warning : HfColors.border,
+                            width: optedOut ? 2 : 1,
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (optedOut) ...[
+                              const Icon(Icons.check_circle, size: 16, color: HfColors.warning),
+                              const SizedBox(width: 6),
+                            ],
+                            Text(
+                              optedOut ? 'Skipped $mealLabel (Cancel)' : 'Skip $mealLabel',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: optedOut ? HfColors.warning : HfColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     );
                   }).toList(),
                 ),

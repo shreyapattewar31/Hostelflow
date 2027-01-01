@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Ban, Building2, Download, Eye, PauseCircle, PlayCircle, Plus, RefreshCw, Search, Shield, X } from "lucide-react";
+import { Ban, Building2, Download, Edit2, Eye, PauseCircle, PlayCircle, Plus, RefreshCw, Search, Shield, Trash2, X } from "lucide-react";
 import { API_BASE, apiFetch, formatDate, formatINR, loadSession, logApiError } from "@/lib/api";
 
 interface OrgRow {
@@ -99,6 +99,7 @@ export function SuperAdminView() {
   const [statusFilter, setStatusFilter] = useState("");
   const [msg, setMsg] = useState("");
   const [showPlanModal, setShowPlanModal] = useState(false);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [planForm, setPlanForm] = useState({
     code: "",
     name: "",
@@ -108,6 +109,8 @@ export function SuperAdminView() {
     hostelLimit: "1",
     features: "",
   });
+  const [deleteTarget, setDeleteTarget] = useState<PlanRow | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<PlanRow | null>(null);
   const [cancelTarget, setCancelTarget] = useState<OrgRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [inspectData, setInspectData] = useState<OrgInspectData | null>(null);
@@ -207,28 +210,162 @@ export function SuperAdminView() {
     }
   };
 
+  const resetPlanForm = () => {
+    setPlanForm({
+      code: "",
+      name: "",
+      priceRupees: "0",
+      isCustomPricing: false,
+      bedLimit: "50",
+      hostelLimit: "1",
+      features: "",
+    });
+    setEditingPlanId(null);
+  };
+
+  const openCreatePlanModal = () => {
+    resetPlanForm();
+    setShowPlanModal(true);
+  };
+
+  const openEditPlanModal = (plan: PlanRow) => {
+    setEditingPlanId(plan._id);
+    setPlanForm({
+      code: plan.code,
+      name: plan.name,
+      priceRupees: String(Math.floor(plan.priceMonthlyPaise / 100)),
+      isCustomPricing: plan.isCustomPricing || false,
+      bedLimit: String(plan.bedLimit),
+      hostelLimit: String(plan.hostelLimit),
+      features: plan.features.join(", "),
+    });
+    setShowPlanModal(true);
+  };
+
   const savePlan = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch("/admin/plans", {
-        method: "POST",
+      // Comprehensive validation (9 checks)
+      
+      // 1. Plan Code: min 2 chars, lowercase only, no spaces
+      const code = planForm.code.trim().toLowerCase();
+      if (code.length < 2) {
+        throw new Error("Plan Code must be at least 2 characters");
+      }
+      if (!/^[a-z0-9_-]+$/.test(code)) {
+        throw new Error("Plan Code must be lowercase alphanumeric, underscore, or hyphen (no spaces)");
+      }
+
+      // 2. Display Name: min 2 chars
+      const name = planForm.name.trim();
+      if (name.length < 2) {
+        throw new Error("Display Name must be at least 2 characters");
+      }
+
+      // 3. Price: cannot be negative (non-custom only)
+      const price = Number(planForm.priceRupees || 0);
+      if (!planForm.isCustomPricing && price < 0) {
+        throw new Error("Monthly Price cannot be negative");
+      }
+
+      // 4. Custom pricing: price must be 0, beds must be -1
+      if (planForm.isCustomPricing && price !== 0) {
+        throw new Error("Custom pricing must have price set to 0 (quote separately)");
+      }
+
+      // 5. Beds: positive or -1, not 0
+      const beds = Number(planForm.bedLimit);
+      if (beds === 0) {
+        throw new Error("Maximum Beds must be a positive number or -1 for unlimited");
+      }
+
+      // 6. Hostels: positive or -1, not 0
+      const hostels = Number(planForm.hostelLimit);
+      if (hostels === 0) {
+        throw new Error("Maximum Hostels must be a positive number or -1 for unlimited");
+      }
+
+      // 7. Custom pricing with positive beds: error
+      if (planForm.isCustomPricing && beds > 0) {
+        throw new Error("Custom pricing plans must have Maximum Beds set to -1 (unlimited, >750)");
+      }
+
+      // 8. Features: at least one required
+      const features = planForm.features.split(",").map((s) => s.trim()).filter(Boolean);
+      if (features.length === 0) {
+        throw new Error("At least one feature must be included");
+      }
+
+      // 9. Field regex: Plan Code matches ^[a-z0-9_-]+$
+      if (!/^[a-z0-9_-]+$/.test(code)) {
+        throw new Error("Plan Code contains invalid characters");
+      }
+
+      // All validations passed, send to backend
+      const endpoint = editingPlanId ? `/admin/plans/${editingPlanId}` : "/admin/plans";
+      const method = editingPlanId ? "PUT" : "POST";
+
+      await apiFetch(endpoint, {
+        method,
         body: JSON.stringify({
-          code: planForm.code.trim().toLowerCase(),
-          name: planForm.name.trim(),
+          code,
+          name,
           isCustomPricing: planForm.isCustomPricing,
           customPricingLabel: planForm.isCustomPricing ? "Custom Quote" : undefined,
-          priceMonthlyPaise: planForm.isCustomPricing ? 0 : Math.round(Number(planForm.priceRupees || 0) * 100),
-          bedLimit: planForm.isCustomPricing && (!planForm.bedLimit || Number(planForm.bedLimit) <= 0) ? -1 : Number(planForm.bedLimit),
-          hostelLimit: Number(planForm.hostelLimit),
-          features: planForm.features.split(",").map((s) => s.trim()).filter(Boolean),
+          priceMonthlyPaise: planForm.isCustomPricing ? 0 : Math.round(price * 100),
+          bedLimit: beds,
+          hostelLimit: hostels,
+          features,
         }),
       });
       setShowPlanModal(false);
-      setPlanForm({ code: "", name: "", priceRupees: "0", isCustomPricing: false, bedLimit: "50", hostelLimit: "1", features: "" });
-      setMsg("Plan saved.");
+      resetPlanForm();
+      setMsg(editingPlanId ? "Plan updated successfully." : "Plan created successfully.");
       load();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : "Failed to save plan");
+    }
+  };
+
+  const isPlanInUse = (planId: string): boolean => {
+    return orgs.some((o) => o.planId?._id === planId);
+  };
+
+  const isSystemPlan = (plan: PlanRow): boolean => {
+    // Essential system plans that shouldn't be deleted
+    return ["starter", "growth", "business", "enterprise"].includes(plan.code.toLowerCase());
+  };
+
+  const confirmDeletePlan = async () => {
+    if (!deleteTarget) return;
+    try {
+      if (isSystemPlan(deleteTarget)) {
+        throw new Error("Cannot delete essential system plans");
+      }
+      if (isPlanInUse(deleteTarget._id)) {
+        throw new Error("Cannot delete plans assigned to organisations. Deactivate instead.");
+      }
+      await apiFetch(`/admin/plans/${deleteTarget._id}`, { method: "DELETE" });
+      setMsg("Plan deleted successfully.");
+      setDeleteTarget(null);
+      load();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Failed to delete plan");
+    }
+  };
+
+  const confirmDeactivatePlan = async () => {
+    if (!deactivateTarget) return;
+    try {
+      await apiFetch(`/admin/plans/${deactivateTarget._id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: false }),
+      });
+      setMsg("Plan deactivated successfully. Existing subscriptions preserved.");
+      setDeactivateTarget(null);
+      load();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Failed to deactivate plan");
     }
   };
 
@@ -456,35 +593,123 @@ export function SuperAdminView() {
             <Shield className="w-4 h-4 text-indigo-600" /> SaaS Plans
           </h3>
           <button
-            onClick={() => setShowPlanModal(true)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white text-xs font-semibold rounded-lg"
+            onClick={openCreatePlanModal}
+            className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white text-xs font-semibold rounded-lg hover:bg-indigo-700 transition"
           >
-            <Plus className="w-3.5 h-3.5" /> Create / Edit Plan
+            <Plus className="w-3.5 h-3.5" /> Create Plan
           </button>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {plans.map((p) => (
-            <div key={p._id} className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col">
-              <div className="font-bold text-slate-900">{p.name}</div>
-              <div className="text-lg font-extrabold text-indigo-600 mt-1">
-                {p.isCustomPricing
-                  ? p.customPricingLabel || "Custom Quote"
-                  : p.priceMonthlyPaise === 0
-                  ? "Free"
-                  : formatINR(p.priceMonthlyPaise)}
-                {!p.isCustomPricing && p.priceMonthlyPaise > 0 && (
-                  <span className="text-xs font-normal text-slate-500">/mo</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {plans.map((p) => {
+            const inUse = isPlanInUse(p._id);
+            const isSystem = isSystemPlan(p);
+            return (
+              <div key={p._id} className="bg-slate-800 rounded-xl border border-slate-700 p-5 shadow-lg flex flex-col hover:border-slate-600 transition">
+                {/* Header with title and action buttons */}
+                <div className="flex items-start justify-between mb-3">
+                  <div className="flex-1">
+                    <div className="font-bold text-white text-lg">{p.name}</div>
+                  </div>
+                  <div className="flex items-center gap-2 ml-3">
+                    <button
+                      onClick={() => openEditPlanModal(p)}
+                      className="p-1.5 text-slate-400 hover:text-indigo-400 hover:bg-slate-700 rounded-lg transition"
+                      title="Edit Plan"
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => isSystem ? setMsg("Cannot delete essential system plans") : setDeleteTarget(p)}
+                      disabled={isSystem || inUse}
+                      className={`p-1.5 rounded-lg transition ${
+                        isSystem || inUse
+                          ? "text-slate-500 cursor-not-allowed"
+                          : "text-slate-400 hover:text-rose-400 hover:bg-slate-700"
+                      }`}
+                      title={isSystem ? "System plan - cannot delete" : inUse ? "Plan in use - deactivate instead" : "Delete Plan"}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Price */}
+                <div className="text-2xl font-extrabold text-indigo-400 mb-1">
+                  {p.isCustomPricing
+                    ? p.customPricingLabel || "Custom Quote"
+                    : p.priceMonthlyPaise === 0
+                    ? "Free"
+                    : formatINR(p.priceMonthlyPaise)}
+                  {!p.isCustomPricing && p.priceMonthlyPaise > 0 && (
+                    <span className="text-sm font-normal text-slate-400">/month</span>
+                  )}
+                </div>
+
+                {/* Capacity info */}
+                <div className="text-sm text-slate-300 mb-3">
+                  {p.bedLimit === -1 ? ">750 beds" : `${p.bedLimit} beds`} · {p.hostelLimit === -1 ? "Unlimited" : `${p.hostelLimit}`} hostel(s)
+                </div>
+
+                {/* Divider */}
+                <div className="border-t border-slate-700 my-3"></div>
+
+                {/* Features */}
+                <ul className="space-y-1 text-xs text-slate-400 mb-4 flex-1">
+                  {p.features.slice(0, 3).map((f) => (
+                    <li key={f} className="flex items-start gap-2">
+                      <span className="text-indigo-400 mt-0.5">✓</span>
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                  {p.features.length > 3 && (
+                    <li className="text-slate-500 italic">+{p.features.length - 3} more</li>
+                  )}
+                </ul>
+
+                {/* Bottom actions */}
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => openEditPlanModal(p)}
+                    className="flex-1 flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-indigo-400 border border-indigo-400/30 rounded-lg hover:bg-indigo-400/10 transition"
+                  >
+                    <Edit2 className="w-3 h-3" /> Edit Plan
+                  </button>
+                  {inUse ? (
+                    <button
+                      onClick={() => setDeactivateTarget(p)}
+                      className="flex-1 flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold text-slate-400 border border-slate-600 rounded-lg hover:bg-slate-700 transition"
+                    >
+                      <PauseCircle className="w-3 h-3" /> Deactivate
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => setDeleteTarget(p)}
+                      disabled={isSystem}
+                      className={`flex-1 flex items-center justify-center gap-1 px-2 py-2 text-xs font-semibold rounded-lg transition ${
+                        isSystem
+                          ? "text-slate-500 border border-slate-700 cursor-not-allowed"
+                          : "text-rose-400 border border-rose-400/30 hover:bg-rose-400/10"
+                      }`}
+                    >
+                      <Trash2 className="w-3 h-3" /> Delete
+                    </button>
+                  )}
+                </div>
+
+                {/* Status badges */}
+                {isSystem && (
+                  <div className="mt-2 px-2 py-1 bg-slate-700 text-slate-300 text-xs rounded font-medium text-center">
+                    System Plan
+                  </div>
+                )}
+                {inUse && (
+                  <div className="mt-2 px-2 py-1 bg-indigo-900/30 text-indigo-300 text-xs rounded font-medium text-center">
+                    In Use ({orgs.filter((o) => o.planId?._id === p._id).length} org{orgs.filter((o) => o.planId?._id === p._id).length !== 1 ? "s" : ""})
+                  </div>
                 )}
               </div>
-              <div className="text-xs text-slate-500 mt-2">
-                {p.bedLimit === -1 ? ">750 beds (configurable)" : `${p.bedLimit} beds`} ·{" "}
-                {p.hostelLimit === -1 ? "Unlimited hostels" : `${p.hostelLimit} hostel(s)`}
-              </div>
-              <ul className="mt-3 space-y-1 text-xs text-slate-600">
-                {p.features.map((f) => <li key={f}>• {f}</li>)}
-              </ul>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -534,67 +759,243 @@ export function SuperAdminView() {
       {/* Create / Edit Plan Modal */}
       {showPlanModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="font-bold text-slate-900">Create / Edit SaaS Plan</h3>
-              <button onClick={() => setShowPlanModal(false)}><X className="w-4 h-4" /></button>
+          <div className="bg-white rounded-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-xl">
+            <div className="sticky top-0 flex justify-between items-center p-6 bg-white border-b border-slate-200">
+              <h3 className="font-bold text-slate-900 text-lg">{editingPlanId ? "Edit SaaS Plan" : "Create SaaS Plan"}</h3>
+              <button onClick={() => { setShowPlanModal(false); resetPlanForm(); }} className="p-1 hover:bg-slate-100 rounded-lg"><X className="w-5 h-5 text-slate-500" /></button>
             </div>
-            <form onSubmit={savePlan} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <input required placeholder="Code (e.g. growth)" className="px-3 py-2 border rounded-lg text-sm" value={planForm.code} onChange={(e) => setPlanForm({ ...planForm, code: e.target.value })} />
-                <input required placeholder="Display Name" className="px-3 py-2 border rounded-lg text-sm" value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} />
+
+            <form onSubmit={savePlan} className="p-6 space-y-6">
+              {/* Plan Code and Display Name */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Plan Code */}
+                <div className="space-y-2">
+                  <label className="block text-sm font-semibold text-slate-900">
+                    Plan Code <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. starter, growth, business"
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                    value={planForm.code}
+                    onChange={(e) => setPlanForm({ ...planForm, code: e.target.value.toLowerCase().trim() })}
+                    maxLength={30}
+                  />
+                  <p className="text-xs text-slate-500">Unique identifier (lowercase, no spaces)</p>
+                </div>
+
+                {/* Display Name */}
+                <div className="space-y-2">
+                  <label className="block text-sm font-semibold text-slate-900">
+                    Display Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Starter, Growth, Premium"
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                    value={planForm.name}
+                    onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                    maxLength={50}
+                  />
+                  <p className="text-xs text-slate-500">Shown to users in UI</p>
+                </div>
               </div>
-              <label className="flex items-center gap-2 text-xs text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={planForm.isCustomPricing}
-                  onChange={(e) =>
-                    setPlanForm({
-                      ...planForm,
-                      isCustomPricing: e.target.checked,
-                      priceRupees: e.target.checked ? "0" : planForm.priceRupees,
-                      bedLimit: e.target.checked ? "-1" : "50",
-                    })
-                  }
-                />
-                Custom Quote pricing (configurable &gt;750 beds)
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <input
-                  type="number"
-                  min="0"
-                  disabled={planForm.isCustomPricing}
-                  required={!planForm.isCustomPricing}
-                  placeholder="₹/mo"
-                  className="px-3 py-2 border rounded-lg text-sm disabled:bg-slate-100"
-                  value={planForm.priceRupees}
-                  onChange={(e) => setPlanForm({ ...planForm, priceRupees: e.target.value })}
-                />
-                <input
-                  type="number"
-                  min="-1"
-                  required
-                  placeholder="Beds (-1=custom)"
-                  className="px-3 py-2 border rounded-lg text-sm"
-                  value={planForm.bedLimit}
-                  onChange={(e) => setPlanForm({ ...planForm, bedLimit: e.target.value })}
-                />
-                <input
-                  type="number"
-                  min="-1"
-                  required
-                  placeholder="Hostels (-1=∞)"
-                  className="px-3 py-2 border rounded-lg text-sm"
-                  value={planForm.hostelLimit}
-                  onChange={(e) => setPlanForm({ ...planForm, hostelLimit: e.target.value })}
-                />
+
+              {/* Custom Quote Pricing Checkbox */}
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planForm.isCustomPricing}
+                    onChange={(e) =>
+                      setPlanForm({
+                        ...planForm,
+                        isCustomPricing: e.target.checked,
+                        priceRupees: e.target.checked ? "0" : "999",
+                        bedLimit: e.target.checked ? "-1" : "50",
+                      })
+                    }
+                    className="w-4 h-4 text-indigo-600 rounded focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <span className="text-sm font-semibold text-slate-900">Custom Quote Pricing</span>
+                </label>
+                <p className="text-xs text-slate-600 mt-2 ml-7">Enable for enterprise plans with configurable limits (&gt;750 beds)</p>
               </div>
-              <input placeholder="Features (comma-separated)" className="w-full px-3 py-2 border rounded-lg text-sm" value={planForm.features} onChange={(e) => setPlanForm({ ...planForm, features: e.target.value })} />
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowPlanModal(false)} className="px-4 py-2 text-xs border rounded-lg">Cancel</button>
-                <button type="submit" className="px-4 py-2 text-xs bg-indigo-600 text-white rounded-lg font-semibold">Save Plan</button>
+
+              {/* Pricing Section */}
+              <div className="space-y-2">
+                <label className="block text-sm font-semibold text-slate-900">
+                  Monthly Price (₹, before GST) {!planForm.isCustomPricing && <span className="text-rose-500">*</span>}
+                </label>
+                <div className="relative">
+                  <span className="absolute left-4 top-2.5 text-slate-500 font-semibold">₹</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="100"
+                    disabled={planForm.isCustomPricing}
+                    required={!planForm.isCustomPricing}
+                    placeholder="e.g. 499, 1499, 3999"
+                    className="w-full pl-8 pr-4 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:bg-slate-100 disabled:text-slate-400 transition"
+                    value={planForm.priceRupees}
+                    onChange={(e) => setPlanForm({ ...planForm, priceRupees: e.target.value })}
+                  />
+                </div>
+                {planForm.isCustomPricing && (
+                  <p className="text-xs text-slate-500">Disabled for custom pricing — price quoted separately per org</p>
+                )}
+                {!planForm.isCustomPricing && (
+                  <p className="text-xs text-slate-500">Per month, before GST. Leave 0 for free tier (trial)</p>
+                )}
+              </div>
+
+              {/* Capacity Limits */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Maximum Beds */}
+                <div className="space-y-2">
+                  <label className="block text-sm font-semibold text-slate-900">
+                    Maximum Beds <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="-1"
+                    required
+                    placeholder="e.g. 50, 200, 750"
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                    value={planForm.bedLimit}
+                    onChange={(e) => setPlanForm({ ...planForm, bedLimit: e.target.value })}
+                  />
+                  <p className="text-xs text-slate-500">Use -1 for unlimited (custom pricing only)</p>
+                </div>
+
+                {/* Maximum Hostels */}
+                <div className="space-y-2">
+                  <label className="block text-sm font-semibold text-slate-900">
+                    Maximum Hostels <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="-1"
+                    required
+                    placeholder="e.g. 1, 3, 5"
+                    className="w-full px-4 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                    value={planForm.hostelLimit}
+                    onChange={(e) => setPlanForm({ ...planForm, hostelLimit: e.target.value })}
+                  />
+                  <p className="text-xs text-slate-500">Use -1 for unlimited</p>
+                </div>
+              </div>
+
+              {/* Included Features */}
+              <div className="space-y-2">
+                <label className="block text-sm font-semibold text-slate-900">
+                  Included Features <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  required
+                  placeholder="e.g. Bed Management, Billing, Gate Management, Mess Management, Reports"
+                  className="w-full px-4 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                  rows={3}
+                  value={planForm.features}
+                  onChange={(e) => setPlanForm({ ...planForm, features: e.target.value })}
+                />
+                <p className="text-xs text-slate-500">Comma-separated list of feature names (e.g. "Leave Management, Visitor Tracking, Reports")</p>
+              </div>
+
+              {/* Form Actions */}
+              <div className="border-t border-slate-200 pt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowPlanModal(false)}
+                  className="px-5 py-2.5 text-sm font-semibold border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 text-sm font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition"
+                >
+                  Save Plan
+                </button>
+              </div>
+
+              {/* Info Box */}
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-2">
+                <p className="text-xs font-semibold text-blue-900">ℹ️ Validation Rules</p>
+                <ul className="text-xs text-blue-800 space-y-1 ml-4 list-disc">
+                  <li>Plan Code must be unique and lowercase (no spaces)</li>
+                  <li>Display Name is shown to users in plan selector</li>
+                  <li>Custom pricing: price set to 0, beds must be -1</li>
+                  <li>Regular pricing: provide price in rupees before GST</li>
+                  <li>Use -1 for unlimited limits on custom plans only</li>
+                  <li>Features are displayed in hostel owner dashboard</li>
+                </ul>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Plan Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-xl">
+            <h3 className="font-bold text-slate-900 text-lg mb-2">Delete {deleteTarget.name}?</h3>
+            <p className="text-sm text-slate-600 mb-4">
+              This action cannot be undone. The plan will be permanently deleted from the system.
+            </p>
+            <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 mb-4">
+              <p className="text-xs text-rose-800">
+                <strong>Warning:</strong> Make sure no organisations are using this plan. Deactivate instead if needed.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 text-sm border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDeletePlan}
+                className="px-4 py-2 text-sm bg-rose-600 text-white rounded-lg hover:bg-rose-700 font-semibold transition"
+              >
+                Delete Plan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Deactivate Plan Confirmation Modal */}
+      {deactivateTarget && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-xl">
+            <h3 className="font-bold text-slate-900 text-lg mb-2">Deactivate {deactivateTarget.name}?</h3>
+            <p className="text-sm text-slate-600 mb-4">
+              This plan will be hidden from new purchases, but all existing subscriptions and payment history will be preserved.
+            </p>
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 mb-4">
+              <p className="text-xs text-blue-800">
+                <strong>ℹ️ Impact:</strong> Organisations with active subscriptions can continue using this plan until renewal.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setDeactivateTarget(null)}
+                className="px-4 py-2 text-sm border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition"
+              >
+                Keep Active
+              </button>
+              <button
+                onClick={confirmDeactivatePlan}
+                className="px-4 py-2 text-sm bg-amber-600 text-white rounded-lg hover:bg-amber-700 font-semibold transition"
+              >
+                Deactivate Plan
+              </button>
+            </div>
           </div>
         </div>
       )}

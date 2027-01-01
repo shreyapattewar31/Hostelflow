@@ -138,9 +138,9 @@ class _GuardHomeState extends State<GuardHome> {
     }
 
     try {
-      await ApiClient.post('/gate-logs', {
+      final response = await ApiClient.post('/gate-logs', {
         'hostelId': hostelId,
-        'residentId': ?residentId,
+        'residentId': resolvedResidentId,
         if (qrCode != null && qrCode.isNotEmpty) 'qrCode': qrCode,
         'direction': direction,
         'clientId': clientId,
@@ -148,19 +148,66 @@ class _GuardHomeState extends State<GuardHome> {
       });
       _qrCtrl.clear();
       if (mounted) {
+        // Check if late return alert was triggered
+        final isLateReturn = response['isLateReturn'] == true;
+        final alertMsg = response['guardianAlert'];
+        final mainMsg = 'Recorded $direction for $residentLabel';
+        final fullMsg = isLateReturn && alertMsg != null 
+          ? '$mainMsg\n$alertMsg' 
+          : mainMsg;
+        
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Recorded $direction for $residentLabel')),
+          SnackBar(
+            content: Text(fullMsg),
+            duration: isLateReturn ? const Duration(seconds: 4) : const Duration(seconds: 2),
+            backgroundColor: isLateReturn ? Colors.orange.shade800 : null,
+          ),
         );
       }
       await _loadAll();
     } catch (e) {
-      // Fall back to offline queue on network failure so no gate movement is lost (OPS-7)
+      final errorStr = e.toString();
+      final isDuplicateError = errorStr.contains('INVALID_CONSECUTIVE_MOVEMENT') || 
+                               errorStr.contains('already marked');
+      final isInvalidQr = errorStr.contains('INVALID_QR') || 
+                          errorStr.contains('Invalid QR code');
+      final isInactiveResident = errorStr.contains('RESIDENT_INACTIVE') || 
+                                 errorStr.contains('inactive');
+      
+      if (isDuplicateError || isInvalidQr || isInactiveResident) {
+        // Show blocking error dialog for validation failures
+        if (mounted) {
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Invalid Movement'),
+              content: Text(isDuplicateError 
+                ? 'Consecutive $direction rejected: $residentLabel is already marked as ${direction == "exit" ? "OUT" : "IN"}.'
+                : isInactiveResident
+                ? 'This resident is inactive and cannot record movements.'
+                : 'QR code is invalid or resident is not in this hostel.'),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('OK'),
+                ),
+              ],
+            ),
+          );
+        }
+        return;
+      }
+      
+      // Network/other errors: fall back to offline queue (OPS-7)
       await OfflineGateQueue.enqueue(entry);
       final q = await OfflineGateQueue.load();
       setState(() => _offlineQueue = q);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Network error — saved to offline queue: $residentLabel')),
+          SnackBar(
+            content: Text('Network error — saved to offline queue: $residentLabel'),
+            backgroundColor: Colors.orange.shade700,
+          ),
         );
       }
     }
@@ -645,28 +692,127 @@ class _GuardHomeState extends State<GuardHome> {
   }
 
   Widget _buildVisitorsTab() {
-    return ListView.builder(
+    // Calculate visitor statistics
+    final totalVisitors = _visitors.length;
+    final visitorsInside = _visitors.where((v) => v['outAt'] == null).length;
+    final visitorsOutside = _visitors.where((v) => v['outAt'] != null).length;
+
+    return ListView(
       padding: const EdgeInsets.all(16),
-      itemCount: _visitors.length,
-      itemBuilder: (_, i) {
-        final v = _visitors[i];
-        final r = v['residentId'] is Map ? v['residentId'] : null;
-        final checkedOut = v['outAt'] != null;
-        return Card(
-          margin: const EdgeInsets.only(bottom: 8),
-          child: ListTile(
-            title: Text((v['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text('Visiting ${r?['name'] ?? '—'} · ${v['purpose'] ?? ''}\nIn: ${formatDateTime(v['inAt'])}'),
-            isThreeLine: true,
-            trailing: checkedOut
-                ? const Chip(label: Text('OUT', style: TextStyle(fontSize: 10)))
-                : OutlinedButton(
-                    onPressed: () => _checkoutVisitor((v['_id'] ?? '').toString()),
-                    child: const Text('Check Out'),
-                  ),
-          ),
-        );
-      },
+      children: [
+        // Visitor Statistics Cards
+        GridView.count(
+          crossAxisCount: 3,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          childAspectRatio: 1.2,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Text('Total Visitors', style: TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    Text('$totalVisitors', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.indigo)),
+                  ],
+                ),
+              ),
+            ),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Text('Currently Inside', style: TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    Text('$visitorsInside', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.green)),
+                  ],
+                ),
+              ),
+            ),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Text('Checked Out', style: TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    Text('$visitorsOutside', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.orange)),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        const Text('Visitor Details', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+        const SizedBox(height: 10),
+        if (_visitors.isEmpty)
+          const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No visitors logged yet.')))
+        else
+          ...List.generate(_visitors.length, (i) {
+            final v = _visitors[i];
+            final r = v['residentId'] is Map ? v['residentId'] : null;
+            final checkedOut = v['outAt'] != null;
+            final phoneNumber = (v['phoneNumber'] ?? v['phone'] ?? '').toString();
+            
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text((v['name'] ?? '').toString(), 
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                              if (phoneNumber.isNotEmpty)
+                                Text(phoneNumber, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                            ],
+                          ),
+                        ),
+                        checkedOut
+                            ? const Chip(label: Text('CHECKED OUT', style: TextStyle(fontSize: 10, color: Colors.orange)), backgroundColor: Color(0xFFFEF3C7))
+                            : const Chip(label: Text('INSIDE', style: TextStyle(fontSize: 10, color: Colors.green)), backgroundColor: Color(0xFFDCFCE7)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text('Visiting ${r?['name'] ?? '—'} · ${v['purpose'] ?? ''}', 
+                      style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    const SizedBox(height: 6),
+                    Text('In: ${formatDateTime(v['inAt'])}${checkedOut ? ' · Out: ${formatDateTime(v['outAt'])}' : ''}', 
+                      style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                    if (!checkedOut) ...[
+                      const SizedBox(height: 10),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: OutlinedButton(
+                          onPressed: () => _checkoutVisitor((v['_id'] ?? '').toString()),
+                          child: const Text('Check Out', style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
     );
   }
 }

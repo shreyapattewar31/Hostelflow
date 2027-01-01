@@ -32,10 +32,13 @@ class _StaffHomeState extends State<StaffHome> {
   List<Map<String, dynamic>> _leaves = [];
   List<Map<String, dynamic>> _residents = [];
   List<Map<String, dynamic>> _invoices = [];
+  List<Map<String, dynamic>> _notices = [];
+  List<Map<String, dynamic>> _gateLogs = [];
   Map<String, dynamic>? _currentMenu;
   Map<String, dynamic>? _mealSummary;
   DateTime _summaryDate = DateTime.now();
   String _summaryMeal = 'all';
+  int _communityTab = 0; // 0=Notices, 1=Menu
 
   bool get _isWarden => widget.session.user.role == 'warden';
   bool get _isAccountant => widget.session.user.role == 'accountant';
@@ -87,6 +90,7 @@ class _StaffHomeState extends State<StaffHome> {
 
       List<Map<String, dynamic>> complaints = [];
       List<Map<String, dynamic>> leaves = [];
+      List<Map<String, dynamic>> gateLogs = [];
       Map<String, dynamic>? mealSummary;
       Map<String, dynamic>? currentMenu;
       if (!_isAccountant) {
@@ -100,17 +104,27 @@ class _StaffHomeState extends State<StaffHome> {
           ApiClient.get('/leaves$_hq'),
           ApiClient.get('/menu/summary?${summaryParams.join('&')}'),
           ApiClient.get('/menu$_hq'),
+          if (_isWarden) ApiClient.get('/gate-logs$_hq'),
         ]);
         complaints = _asList(ops[0]['complaints']);
         leaves = _asList(ops[1]['leaves']);
         mealSummary = ops[2];
         currentMenu = ops[3]['menu'] is Map<String, dynamic> ? ops[3]['menu'] as Map<String, dynamic> : null;
+        if (_isWarden && ops.length > 4) {
+          gateLogs = _asList(ops[4]['logs']);
+        }
       }
 
       List<Map<String, dynamic>> invoices = [];
       if (_canBill) {
         final invRes = await ApiClient.get('/invoices$_hq');
         invoices = _asList(invRes['invoices']);
+      }
+
+      List<Map<String, dynamic>> notices = [];
+      if (!_isAccountant) {
+        final noticesRes = await ApiClient.get('/notices$_hq');
+        notices = _asList(noticesRes['notices']);
       }
 
       if (!mounted) return;
@@ -124,6 +138,8 @@ class _StaffHomeState extends State<StaffHome> {
         _invoices = invoices;
         _currentMenu = currentMenu;
         _mealSummary = mealSummary;
+        _notices = notices;
+        _gateLogs = gateLogs;
       });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -280,6 +296,7 @@ class _StaffHomeState extends State<StaffHome> {
       if (!_isAccountant) _buildOperations(),
       if (_canBill) _buildBilling(),
       _buildResidents(),
+      if (!_isAccountant) _buildNotices(),
     ];
     final destinations = [
       const NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Overview'),
@@ -287,6 +304,7 @@ class _StaffHomeState extends State<StaffHome> {
       if (!_isAccountant) const NavigationDestination(icon: Icon(Icons.checklist), label: 'Ops'),
       if (_canBill) const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), label: 'Billing'),
       const NavigationDestination(icon: Icon(Icons.people_outline), label: 'Residents'),
+      if (!_isAccountant) const NavigationDestination(icon: Icon(Icons.campaign_outlined), label: 'Notices'),
     ];
 
     final safeTab = _tab.clamp(0, tabs.length - 1);
@@ -350,7 +368,6 @@ class _StaffHomeState extends State<StaffHome> {
 
   Widget _buildOverview() {
     final occ = _dashboard?['occupancy'] as Map<String, dynamic>? ?? {};
-    final fin = _dashboard?['finance'] as Map<String, dynamic>? ?? {};
     final ops = _dashboard?['operations'] as Map<String, dynamic>? ?? {};
 
     Widget kpi(String label, String value, Color color) => Card(
@@ -367,6 +384,32 @@ class _StaffHomeState extends State<StaffHome> {
           ),
         );
 
+    // Warden-specific KPIs (occupancy, bed allotment, bed vacancy, maintenance, complaints, leaves)
+    if (_isWarden) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            childAspectRatio: 1.55,
+            crossAxisSpacing: 8,
+            mainAxisSpacing: 8,
+            children: [
+              kpi('Occupancy', '${occ['occupancyRate'] ?? 0}%', Colors.indigo),
+              kpi('Occupied Beds', '${occ['occupiedBeds'] ?? 0}', Colors.blue.shade700),
+              kpi('Vacant Beds', '${occ['vacantBeds'] ?? 0}', Colors.green.shade700),
+              kpi('Under Maintenance', '${occ['maintenanceBeds'] ?? 0}', Colors.orange.shade800),
+              kpi('Open Complaints', '${ops['openComplaints'] ?? 0}', Colors.red.shade700),
+              kpi('Pending Leaves', '${ops['pendingLeaves'] ?? 0}', Colors.purple.shade700),
+            ],
+          ),
+        ],
+      );
+    }
+
+    // Accountant KPIs
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -380,8 +423,8 @@ class _StaffHomeState extends State<StaffHome> {
           children: [
             kpi('Occupancy', '${occ['occupancyRate'] ?? 0}%', Colors.indigo),
             kpi('Vacant Beds', '${occ['vacantBeds'] ?? 0} / ${occ['totalBeds'] ?? 0}', Colors.green.shade700),
-            kpi('Collected', formatINR(fin['totalCollectedPaise'] as num?), Colors.teal.shade700),
-            kpi('Open Dues', formatINR(fin['totalDuesPaise'] as num?), Colors.red.shade700),
+            kpi('Collected', '₹0', Colors.teal.shade700),
+            kpi('Open Dues', '₹0', Colors.red.shade700),
             kpi('Open Issues', '${ops['openComplaints'] ?? 0}', Colors.orange.shade800),
             kpi('Pending Leaves', '${ops['pendingLeaves'] ?? 0}', Colors.purple.shade700),
           ],
@@ -486,13 +529,17 @@ class _StaffHomeState extends State<StaffHome> {
                           children: beds.map((b) {
                             final status = (b['status'] ?? 'vacant').toString();
                             final res = b['currentResidentId'] is Map ? b['currentResidentId'] : null;
+                            final bedId = b['_id']?.toString() ?? '';
+                            
                             return GestureDetector(
+                              onLongPress: _isWarden ? () => _showBedActionMenu(b, room) : null,
                               onTap: () => _openBedDetail(b, room),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                 decoration: BoxDecoration(
                                   color: _bedColor(status),
                                   borderRadius: BorderRadius.circular(8),
+                                  border: _isWarden ? Border.all(color: Colors.grey.shade400) : null,
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -501,6 +548,8 @@ class _StaffHomeState extends State<StaffHome> {
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                                     Text(res?['name']?.toString() ?? status.toUpperCase(),
                                         style: const TextStyle(fontSize: 11)),
+                                    if (_isWarden)
+                                      const Text('(long press)', style: TextStyle(fontSize: 8, color: Colors.grey)),
                                   ],
                                 ),
                               ),
@@ -523,7 +572,9 @@ class _StaffHomeState extends State<StaffHome> {
     final pendingLeaves = _leaves.where((l) => l['status'] == 'pending').toList();
     final approvedLeaves = _leaves.where((l) => l['status'] == 'approved').toList();
     final rejectedLeaves = _leaves.where((l) => l['status'] == 'rejected').toList();
-    final allProcessedLeaves = [...approvedLeaves, ...rejectedLeaves].toList();
+    final returnedLeaves = _leaves.where((l) => l['status'] == 'returned').toList();
+    final cancelledLeaves = _leaves.where((l) => l['status'] == 'cancelled').toList();
+    final allProcessedLeaves = [...approvedLeaves, ...rejectedLeaves, ...returnedLeaves, ...cancelledLeaves].toList();
     final ms = _mealSummary;
     final optOuts = (ms?['optOutCounts'] as Map<String, dynamic>?) ?? {};
     final menuDays = _asList(_currentMenu?['days']);
@@ -531,9 +582,82 @@ class _StaffHomeState extends State<StaffHome> {
     final messResidents = _asList(ms?['residents']);
     final eligible = (ms?['totalEligibleResidents'] as num?)?.toInt() ?? 0;
 
+    // Late returns: OPS-5 requirement - filter logs with isLateReturn=true (Warden-specific)
+    final lateReturns = _isWarden 
+      ? _gateLogs.where((log) => log['isLateReturn'] == true).toList()
+      : [];
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        // Late Return Monitoring (OPS-5) - Warden only
+        if (_isWarden && lateReturns.isNotEmpty) ...[
+          Card(
+            color: Colors.red.shade50,
+            margin: const EdgeInsets.only(bottom: 16),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.warning_amber_rounded, size: 18, color: Colors.red),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text('Late Returns (${lateReturns.length})', 
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.red)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ...lateReturns.take(10).map((log) {
+                    final r = log['residentId'] is Map ? log['residentId'] : null;
+                    final rName = r?['name']?.toString() ?? 'Unknown';
+                    final atTime = log['at'] != null 
+                      ? DateTime.tryParse(log['at'].toString())?.toLocal() 
+                      : null;
+                    final timeStr = atTime != null
+                      ? '${atTime.year}-${atTime.month.toString().padLeft(2, '0')}-${atTime.day.toString().padLeft(2, '0')} ${atTime.hour.toString().padLeft(2, '0')}:${atTime.minute.toString().padLeft(2, '0')}'
+                      : 'Unknown time';
+                    
+                    return Container(
+                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: Border.all(color: Colors.red.shade200),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(rName, 
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                                Text('Returned: $timeStr', 
+                                  style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.schedule, size: 16, color: Colors.red),
+                        ],
+                      ),
+                    );
+                  }),
+                  if (lateReturns.length > 10)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text('... and ${lateReturns.length - 10} more',
+                        style: const TextStyle(fontSize: 11, color: Colors.black54, fontStyle: FontStyle.italic)),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
         // Weekly Mess Menu (Create / Edit / View for Warden)
         Card(
           margin: const EdgeInsets.only(bottom: 16),
@@ -1324,6 +1448,384 @@ class _StaffHomeState extends State<StaffHome> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Weekly menu saved!'), backgroundColor: Colors.green),
         );
+      }
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _showBedActionMenu(Map<String, dynamic> bed, Map<String, dynamic> room) async {
+    final bedId = bed['_id']?.toString() ?? '';
+    final status = (bed['status'] ?? 'vacant').toString();
+    final residentId = (bed['currentResidentId'] is Map ? bed['currentResidentId']['_id'] : bed['currentResidentId'])?.toString();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Bed ${bed['label']} Actions'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Current Status: ${status.toUpperCase()}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+        actions: [
+          if (status == 'vacant') ...[
+            TextButton(
+              onPressed: () => _setBedMaintenance(bedId, ctx),
+              child: const Text('Set Maintenance'),
+            ),
+          ] else if (status == 'maintenance') ...[
+            TextButton(
+              onPressed: () => _setBedVacant(bedId, ctx),
+              child: const Text('Set Vacant'),
+            ),
+          ] else if (status == 'occupied' && residentId != null) ...[
+            TextButton(
+              onPressed: () => _transferResident(bedId, residentId, ctx),
+              child: const Text('Transfer Resident'),
+            ),
+            TextButton(
+              onPressed: () => _setBedMaintenance(bedId, ctx),
+              child: const Text('Set Maintenance'),
+            ),
+          ],
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setBedMaintenance(String bedId, BuildContext ctx) async {
+    try {
+      await ApiClient.patch('/beds/$bedId/status', {'status': 'maintenance'});
+      Navigator.pop(ctx);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bed marked as maintenance.')));
+      }
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _setBedVacant(String bedId, BuildContext ctx) async {
+    try {
+      await ApiClient.patch('/beds/$bedId/status', {'status': 'vacant'});
+      Navigator.pop(ctx);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bed marked as vacant.')));
+      }
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _transferResident(String bedId, String residentId, BuildContext ctx) async {
+    final targetBedCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctxDialog) => AlertDialog(
+        title: const Text('Transfer Resident'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: targetBedCtrl,
+                decoration: const InputDecoration(labelText: 'Target Bed ID', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Reason', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctxDialog, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctxDialog, true), child: const Text('Transfer')),
+        ],
+      ),
+    );
+
+    if (ok != true) return;
+
+    try {
+      await ApiClient.post('/beds/transfer', {
+        'residentId': residentId,
+        'targetBedId': targetBedCtrl.text.trim(),
+        'reason': reasonCtrl.text.trim(),
+      });
+      Navigator.pop(ctx);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Resident transferred successfully.')));
+      }
+      await _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Widget _buildNotices() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+          child: Row(
+            children: [
+              ChoiceChip(label: Text('Notices (${_notices.length})'), selected: _communityTab == 0, onSelected: (_) => setState(() => _communityTab = 0)),
+              const SizedBox(width: 6),
+              ChoiceChip(label: const Text('Menu'), selected: _communityTab == 1, onSelected: (_) => setState(() => _communityTab = 1)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: [_buildNoticesTab(), _buildMenuTabNotices()][_communityTab],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNoticesTab() {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton.icon(
+            onPressed: _showPublishNoticeDialog,
+            icon: const Icon(Icons.campaign_outlined, size: 16),
+            label: const Text('Publish Notice'),
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (_notices.isEmpty)
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No notices published yet.')))
+        else
+          ..._notices.map((n) => Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  title: Text((n['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  subtitle: Text('${n['body'] ?? ''}\n${formatDateTime(n['createdAt'])}', style: const TextStyle(fontSize: 12)),
+                  isThreeLine: true,
+                ),
+              )),
+      ],
+    );
+  }
+
+  Widget _buildMenuTabNotices() {
+    final ms = _mealSummary;
+    final expected = (ms?['expectedCounts'] as Map<String, dynamic>?) ?? {};
+    final optOuts = (ms?['optOutCounts'] as Map<String, dynamic>?) ?? {};
+    final messResidents = _asList(ms?['residents']);
+    final menuDays = _asList(_currentMenu?['days']);
+    final eligible = (ms?['totalEligibleResidents'] as num?)?.toInt() ?? 0;
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              onPressed: () => _showMenuEditorDialog(),
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('Create Menu', style: TextStyle(fontSize: 12)),
+            ),
+            if (_currentMenu != null) ...[
+              OutlinedButton.icon(
+                onPressed: () => _showMenuEditorDialog(existing: _currentMenu),
+                icon: const Icon(Icons.edit_outlined, size: 15),
+                label: const Text('Edit Current', style: TextStyle(fontSize: 12)),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _showMenuEditorDialog(existing: _currentMenu, copyToNextWeek: true),
+                icon: const Icon(Icons.copy_outlined, size: 15),
+                label: const Text('Copy to Next Week', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.restaurant_menu_rounded, size: 17, color: Colors.indigo),
+                        SizedBox(width: 6),
+                        Text('Weekly Mess Menu', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                      ],
+                    ),
+                    if (_currentMenu?['weekStart'] != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.indigo.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text('Week of ${_currentMenu!['weekStart']}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.indigo)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (_asList(_currentMenu?['days']).isEmpty)
+                  const Text('No menu published yet. Tap "Create Menu" above.',
+                      style: TextStyle(fontSize: 12, color: Colors.black54))
+                else
+                  ..._asList(_currentMenu?['days']).map((d) {
+                    String mv(dynamic v) {
+                      final s = (v ?? '').toString().trim();
+                      return s.isEmpty ? '—' : s;
+                    }
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: Colors.grey.shade300),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.indigo.shade50,
+                              borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
+                            ),
+                            child: Text(
+                              (d['day'] ?? '').toString(),
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.indigo),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Breakfast: ${mv(d['breakfast'])}', style: const TextStyle(fontSize: 12)),
+                                Text('Lunch: ${mv(d['lunch'])}', style: const TextStyle(fontSize: 12)),
+                                Text('Dinner: ${mv(d['dinner'])}', style: const TextStyle(fontSize: 12)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.people_outline, size: 17, color: Colors.indigo),
+                    SizedBox(width: 6),
+                    Text('Mess Summary', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 16,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Expected', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                        Text('${expected['all'] ?? 0}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.green)),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Opted Out', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                        Text('${optOuts['all'] ?? 0}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.red)),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Total Eligible', style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                        Text('$eligible', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.indigo)),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showPublishNoticeDialog() async {
+    final titleCtrl = TextEditingController();
+    final bodyCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Publish Notice'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Title *')),
+            const SizedBox(height: 10),
+            TextField(controller: bodyCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Message *')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Publish')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ApiClient.post('/notices', {
+        'hostelId': _selectedHostelId,
+        'title': titleCtrl.text.trim(),
+        'body': bodyCtrl.text.trim(),
+        'audienceType': 'hostel',
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Notice published.')));
       }
       await _loadAll();
     } catch (e) {

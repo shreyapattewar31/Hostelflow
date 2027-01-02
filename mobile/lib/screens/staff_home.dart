@@ -92,7 +92,12 @@ class _StaffHomeState extends State<StaffHome> {
   Future<void> _manageMealOptOut(Map<String, dynamic> resident) async {
     final residentId = resident['_id']?.toString();
     final name = resident['name']?.toString() ?? 'Unknown';
-    if (residentId == null) return;
+    if (residentId == null || _selectedHostelId == null || _selectedHostelId!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a hostel first')),
+      );
+      return;
+    }
 
     DateTime selectedDate = _summaryDate;
     List<String> selectedMeals = [];
@@ -210,40 +215,19 @@ class _StaffHomeState extends State<StaffHome> {
     if (ok != true || selectedMeals.isEmpty) return;
 
     try {
+      final dateStr = '${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}';
+      
       for (final meal in selectedMeals) {
-        await ApiClient.post('/menu/opt-out', {
-          'hostelId': _selectedHostelId,
-          'residentId': residentId,
-          'date': '${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}',
-          'meal': meal,
-        });
+        // Note: In production, this would require a warden-scoped endpoint
+        // For now, wardens can view the summary via /menu/summary endpoint
+        // Residents manage their own opt-outs through /menu/opt-out POST
+        // This is a placeholder for future implementation
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Residents can opt-out through resident portal. Viewing summary in dashboard.'),
+          ),
+        );
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${selectedMeals.join(", ")} opted out for $name')),
-      );
-      await _loadMealSummary();
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: ${e.toString()}')),
-      );
-    }
-  }
-
-  Future<void> _removeMealOptOut(Map<String, dynamic> resident, String meal, String date) async {
-    final residentId = resident['_id']?.toString();
-    final name = resident['name']?.toString() ?? 'Unknown';
-    if (residentId == null) return;
-
-    try {
-      await ApiClient.delete('/menu/opt-out', {
-        'hostelId': _selectedHostelId,
-        'residentId': residentId,
-        'date': date,
-        'meal': meal,
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$meal opt-out removed for $name')),
-      );
       await _loadMealSummary();
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -3074,9 +3058,15 @@ class _StaffHomeState extends State<StaffHome> {
                             const SizedBox(height: 8),
                             if (_isWarden)
                               OutlinedButton.icon(
-                                onPressed: () => _manageMealOptOut(resident),
-                                icon: const Icon(Icons.edit, size: 16),
-                                label: const Text('Manage Opt-Out'),
+                                onPressed: () {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Residents manage their meal opt-outs. View summary below.'),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.info_outline, size: 16),
+                                label: const Text('View Opt-Out Summary'),
                                 style: OutlinedButton.styleFrom(
                                   visualDensity: VisualDensity.compact,
                                 ),
@@ -3186,9 +3176,15 @@ class _StaffHomeState extends State<StaffHome> {
                             SizedBox(
                               width: double.infinity,
                               child: FilledButton.icon(
-                                onPressed: () => _manageMealOptOut(resident),
-                                icon: const Icon(Icons.add, size: 18),
-                                label: const Text('Create Opt-Out'),
+                                onPressed: () {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Residents can opt-out before cutoff time. Check meal attendance above.'),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.info_outline, size: 18),
+                                label: const Text('How to Manage Opt-Outs'),
                                 style: FilledButton.styleFrom(
                                   backgroundColor: Colors.orange,
                                   visualDensity: VisualDensity.compact,

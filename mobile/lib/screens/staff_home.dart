@@ -52,6 +52,8 @@ class _StaffHomeState extends State<StaffHome> {
   List<Map<String, dynamic>> _asList(dynamic raw) =>
       (raw as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().toList();
 
+  bool _expandMealAttendance = false;
+
   @override
   void initState() {
     super.initState();
@@ -2533,6 +2535,124 @@ class _StaffHomeState extends State<StaffHome> {
                     ),
                   ],
                 ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  onTap: () => setState(() => _expandMealAttendance = !_expandMealAttendance),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.checklist_outlined, size: 17, color: Colors.indigo),
+                          SizedBox(width: 6),
+                          Text(
+                            'Meal Attendance',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Icon(
+                        _expandMealAttendance ? Icons.expand_less : Icons.expand_more,
+                        color: Colors.indigo,
+                      ),
+                    ],
+                  ),
+                ),
+                if (_expandMealAttendance) ...[
+                  const SizedBox(height: 12),
+                  if (messResidents.isEmpty)
+                    const Text(
+                      'No residents data available.',
+                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                    )
+                  else
+                    ...messResidents.map((resident) {
+                      final name = resident['name']?.toString() ?? 'Unknown';
+                      final room = resident['room']?.toString() ?? '—';
+                      final optedOutMeals = _asList(resident['optedOutMeals']).cast<String>();
+                      final allMeals = _asList(resident['allMeals']).cast<String>();
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.grey.shade300),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Room: $room',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.black54,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: allMeals.map((meal) {
+                                final isOptedOut = optedOutMeals.contains(meal);
+                                final mealLabel = '${meal[0].toUpperCase()}${meal.substring(1)}';
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: isOptedOut ? Colors.red.shade50 : Colors.green.shade50,
+                                    border: Border.all(
+                                      color: isOptedOut ? Colors.red.shade300 : Colors.green.shade300,
+                                      width: 1,
+                                    ),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    isOptedOut ? '✗ $mealLabel' : '✓ $mealLabel',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: isOptedOut ? Colors.red.shade700 : Colors.green.shade700,
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                ],
               ],
             ),
           ),

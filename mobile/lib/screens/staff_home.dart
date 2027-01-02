@@ -39,6 +39,8 @@ class _StaffHomeState extends State<StaffHome> {
   DateTime _summaryDate = DateTime.now();
   String _summaryMeal = 'all';
   int _communityTab = 0; // 0=Notices, 1=Menu
+  bool _expandComplaintsHistory = false;
+  bool _expandLeaveHistory = false;
 
   bool get _isWarden => widget.session.user.role == 'warden';
   bool get _isAccountant => widget.session.user.role == 'accountant';
@@ -304,7 +306,7 @@ class _StaffHomeState extends State<StaffHome> {
       if (!_isAccountant) const NavigationDestination(icon: Icon(Icons.checklist), label: 'Ops'),
       if (_canBill) const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), label: 'Billing'),
       const NavigationDestination(icon: Icon(Icons.people_outline), label: 'Residents'),
-      if (!_isAccountant) const NavigationDestination(icon: Icon(Icons.campaign_outlined), label: 'Notices'),
+      if (!_isAccountant) const NavigationDestination(icon: Icon(Icons.campaign_outlined), label: 'Notice & Menu'),
     ];
 
     final safeTab = _tab.clamp(0, tabs.length - 1);
@@ -575,12 +577,6 @@ class _StaffHomeState extends State<StaffHome> {
     final returnedLeaves = _leaves.where((l) => l['status'] == 'returned').toList();
     final cancelledLeaves = _leaves.where((l) => l['status'] == 'cancelled').toList();
     final allProcessedLeaves = [...approvedLeaves, ...rejectedLeaves, ...returnedLeaves, ...cancelledLeaves].toList();
-    final ms = _mealSummary;
-    final optOuts = (ms?['optOutCounts'] as Map<String, dynamic>?) ?? {};
-    final menuDays = _asList(_currentMenu?['days']);
-    final expected = (ms?['expectedCounts'] as Map<String, dynamic>?) ?? {};
-    final messResidents = _asList(ms?['residents']);
-    final eligible = (ms?['totalEligibleResidents'] as num?)?.toInt() ?? 0;
 
     // Late returns: OPS-5 requirement - filter logs with isLateReturn=true (Warden-specific)
     final lateReturns = _isWarden 
@@ -658,218 +654,7 @@ class _StaffHomeState extends State<StaffHome> {
             ),
           ),
         ],
-        // Weekly Mess Menu (Create / Edit / View for Warden)
-        Card(
-          margin: const EdgeInsets.only(bottom: 16),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.restaurant_menu, size: 18, color: Colors.indigo),
-                    const SizedBox(width: 6),
-                    const Expanded(
-                      child: Text('Weekly Mess Menu', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                    ),
-                    if (_currentMenu?['weekStart'] != null)
-                      Text('Week of ${_currentMenu!['weekStart']}',
-                          style: const TextStyle(fontSize: 11, color: Colors.indigo, fontWeight: FontWeight.w600)),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => _showMenuEditorDialog(),
-                      icon: const Icon(Icons.add, size: 16),
-                      label: const Text('Create Menu', style: TextStyle(fontSize: 12)),
-                    ),
-                    if (_currentMenu != null) ...[
-                      OutlinedButton.icon(
-                        onPressed: () => _showMenuEditorDialog(existing: _currentMenu),
-                        icon: const Icon(Icons.edit_outlined, size: 16),
-                        label: const Text('Edit Menu', style: TextStyle(fontSize: 12)),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _showMenuEditorDialog(existing: _currentMenu, copyToNextWeek: true),
-                        icon: const Icon(Icons.copy_outlined, size: 16),
-                        label: const Text('Copy Next Week', style: TextStyle(fontSize: 12)),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (menuDays.isEmpty)
-                  const Text('No menu published yet. Tap "Create Menu" above.',
-                      style: TextStyle(fontSize: 12, color: Colors.black54))
-                else
-                  ...menuDays.map((d) {
-                    String mv(dynamic v) {
-                      final s = (v ?? '').toString().trim();
-                      return s.isEmpty ? '—' : s;
-                    }
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey.shade300),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.indigo.shade50,
-                              borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
-                            ),
-                            child: Text(
-                              (d['day'] ?? '').toString(),
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.indigo),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Breakfast: ${mv(d['breakfast'])}', style: const TextStyle(fontSize: 12)),
-                                Text('Lunch: ${mv(d['lunch'])}', style: const TextStyle(fontSize: 12)),
-                                Text('Dinner: ${mv(d['dinner'])}', style: const TextStyle(fontSize: 12)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-              ],
-            ),
-          ),
-        ),
-        if (ms != null) ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text('Meal Attendance & Opt-Out',
-                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                      ),
-                      TextButton.icon(
-                        onPressed: () async {
-                          final picked = await showDatePicker(
-                            context: context,
-                            initialDate: _summaryDate,
-                            firstDate: DateTime.now().subtract(const Duration(days: 30)),
-                            lastDate: DateTime.now().add(const Duration(days: 30)),
-                          );
-                          if (picked != null) {
-                            setState(() => _summaryDate = picked);
-                            await _loadMealSummary();
-                          }
-                        },
-                        icon: const Icon(Icons.calendar_today, size: 14),
-                        label: Text(_summaryDateStr, style: const TextStyle(fontSize: 12)),
-                      ),
-                    ],
-                  ),
-                  Text('Eligible mess residents: $eligible',
-                      style: const TextStyle(fontSize: 12, color: Colors.black54)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      Chip(
-                        label: Text('Breakfast: ${expected['breakfast'] ?? 0} exp · ${optOuts['breakfast'] ?? 0} out',
-                            style: const TextStyle(fontSize: 11)),
-                        backgroundColor: Colors.amber.shade50,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      Chip(
-                        label: Text('Lunch: ${expected['lunch'] ?? 0} exp · ${optOuts['lunch'] ?? 0} out',
-                            style: const TextStyle(fontSize: 11)),
-                        backgroundColor: Colors.lightBlue.shade50,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      Chip(
-                        label: Text('Dinner: ${expected['dinner'] ?? 0} exp · ${optOuts['dinner'] ?? 0} out',
-                            style: const TextStyle(fontSize: 11)),
-                        backgroundColor: Colors.purple.shade50,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    children: ['all', 'breakfast', 'lunch', 'dinner'].map((m) {
-                      return ChoiceChip(
-                        label: Text(m.toUpperCase(), style: const TextStyle(fontSize: 10)),
-                        selected: _summaryMeal == m,
-                        onSelected: (_) {
-                          setState(() => _summaryMeal = m);
-                          _loadMealSummary();
-                        },
-                        visualDensity: VisualDensity.compact,
-                      );
-                    }).toList(),
-                  ),
-                  const Divider(height: 16),
-                  if (messResidents.isEmpty)
-                    const Text('No mess-enrolled residents found.',
-                        style: TextStyle(fontSize: 12, color: Colors.black54))
-                  else
-                    ...messResidents.map((r) {
-                      final statusText = _summaryMeal == 'all'
-                          ? 'B:${r['breakfast'] == 'opted_out' ? 'Out' : 'Exp'} · L:${r['lunch'] == 'opted_out' ? 'Out' : 'Exp'} · D:${r['dinner'] == 'opted_out' ? 'Out' : 'Exp'}'
-                          : (r[_summaryMeal] == 'opted_out' ? 'OPTED OUT' : 'EXPECTED');
-                      final anyOut = _summaryMeal == 'all'
-                          ? (r['breakfast'] == 'opted_out' || r['lunch'] == 'opted_out' || r['dinner'] == 'opted_out')
-                          : r[_summaryMeal] == 'opted_out';
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text((r['name'] ?? '').toString(),
-                                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                                  Text('Room ${r['roomNumber'] ?? '—'} / Bed ${r['bedLabel'] ?? '—'}',
-                                      style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              statusText,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: anyOut ? Colors.red.shade700 : Colors.green.shade700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-        ],
+        // Pending Leaves with action buttons
         Text('Pending Leaves (${pendingLeaves.length})',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
@@ -930,157 +715,205 @@ class _StaffHomeState extends State<StaffHome> {
             ),
           );
         }),
-        if (allProcessedLeaves.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          Text('Leave History (${allProcessedLeaves.length})',
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          ...allProcessedLeaves.map((l) {
-            final r = l['residentId'] is Map ? l['residentId'] : null;
-            final id = (l['_id'] ?? '').toString();
-            final status = (l['status'] ?? 'pending').toString();
-            final isApproved = status == 'approved';
-            final statusColor = isApproved ? Colors.green.shade100 : Colors.red.shade100;
-            final statusTextColor = isApproved ? Colors.green.shade700 : Colors.red.shade700;
-
-            return Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: isApproved ? Colors.green.shade200 : Colors.red.shade200,
+        // Collapsible Complaints with history
+        const SizedBox(height: 20),
+        Card(
+          margin: const EdgeInsets.only(bottom: 16),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  onTap: () => setState(() => _expandComplaintsHistory = !_expandComplaintsHistory),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _expandComplaintsHistory ? Icons.expand_less : Icons.expand_more,
+                        size: 20,
+                        color: Colors.indigo,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('Complaints (${_complaints.length})',
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.indigo)),
+                      ),
+                    ],
                   ),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: GestureDetector(
-                    onTap: () async {
-                      try {
-                        final detail = await ApiClientRoomBedHelpers.getLeaveDetail(id);
-                        if (mounted) {
-                          await showDialog(
-                            context: context,
-                            builder: (ctx) => LeaveDetailDialog(
-                              leave: detail,
-                              session: widget.session,
-                              onRefresh: _loadAll,
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-                        }
-                      }
-                    },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text('${r?['name'] ?? 'Resident'} · ${formatDate(l['from'])} → ${formatDate(l['to'])}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold)),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: statusColor,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                status.toUpperCase(),
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: statusTextColor,
+                if (_expandComplaintsHistory) ...[
+                  const Divider(height: 16),
+                  if (_complaints.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Text('No complaints recorded.', style: TextStyle(color: Colors.black54)),
+                    )
+                  else
+                    ..._complaints.map((c) {
+                      final r = c['residentId'] is Map ? c['residentId'] : null;
+                      final id = (c['_id'] ?? '').toString();
+                      final status = (c['status'] ?? 'open').toString();
+                      return GestureDetector(
+                        onTap: () async {
+                          try {
+                            final detail = await ApiClientRoomBedHelpers.getComplaintDetail(id);
+                            if (mounted) {
+                              await showDialog(
+                                context: context,
+                                builder: (ctx) => ComplaintDetailDialog(
+                                  complaint: detail,
+                                  session: widget.session,
+                                  onRefresh: _loadAll,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                            }
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade50,
+                            border: Border.all(color: Colors.grey.shade200),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text((c['title'] ?? '').toString(),
+                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                                    const SizedBox(height: 2),
+                                    Text('${r?['name'] ?? '—'} · Room ${c['roomNumber'] ?? '—'}',
+                                        style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                    const SizedBox(height: 2),
+                                    Text(status.toUpperCase(),
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          color: status == 'resolved' ? Colors.green.shade700 : Colors.orange.shade700,
+                                        )),
+                                  ],
                                 ),
                               ),
-                            ),
-                          ],
+                              if (c['isOverdue'] == true)
+                                const Padding(
+                                  padding: EdgeInsets.only(left: 8),
+                                  child: Icon(Icons.warning, size: 16, color: Colors.red),
+                                ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 4),
-                        Text('${l['reason'] ?? ''} (${l['destination'] ?? '—'})',
-                            style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                      );
+                    }),
+                ],
+              ],
+            ),
+          ),
+        ),
+        // Collapsible Leave History
+        if (allProcessedLeaves.isNotEmpty) ...[
+          Card(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  GestureDetector(
+                    onTap: () => setState(() => _expandLeaveHistory = !_expandLeaveHistory),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _expandLeaveHistory ? Icons.expand_less : Icons.expand_more,
+                          size: 20,
+                          color: Colors.indigo,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text('Leave History (${allProcessedLeaves.length})',
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.indigo)),
+                        ),
                       ],
                     ),
                   ),
-                ),
-              ),
-            );
-          }),
-        ],
-        const SizedBox(height: 16),
-        Text('Complaints (${_complaints.length})',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        ..._complaints.map((c) {
-          final r = c['residentId'] is Map ? c['residentId'] : null;
-          final id = (c['_id'] ?? '').toString();
-          final status = (c['status'] ?? 'open').toString();
-          return Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: GestureDetector(
-                onTap: () async {
-                  try {
-                    final detail = await ApiClientRoomBedHelpers.getComplaintDetail(id);
-                    if (mounted) {
-                      await showDialog(
-                        context: context,
-                        builder: (ctx) => ComplaintDetailDialog(
-                          complaint: detail,
-                          session: widget.session,
-                          onRefresh: _loadAll,
+                  if (_expandLeaveHistory) ...[
+                    const Divider(height: 16),
+                    ...allProcessedLeaves.map((l) {
+                      final r = l['residentId'] is Map ? l['residentId'] : null;
+                      final id = (l['_id'] ?? '').toString();
+                      final status = (l['status'] ?? 'pending').toString();
+                      final isApproved = status == 'approved';
+                      final statusColor = isApproved ? Colors.green.shade700 : Colors.red.shade700;
+
+                      return GestureDetector(
+                        onTap: () async {
+                          try {
+                            final detail = await ApiClientRoomBedHelpers.getLeaveDetail(id);
+                            if (mounted) {
+                              await showDialog(
+                                context: context,
+                                builder: (ctx) => LeaveDetailDialog(
+                                  leave: detail,
+                                  session: widget.session,
+                                  onRefresh: _loadAll,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                            }
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade50,
+                            border: Border.all(color: Colors.grey.shade200),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('${r?['name'] ?? 'Resident'} · ${formatDate(l['from'])} → ${formatDate(l['to'])}',
+                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                                    const SizedBox(height: 2),
+                                    Text('${l['reason'] ?? ''} (${l['destination'] ?? '—'})',
+                                        style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                    const SizedBox(height: 2),
+                                    Text(status.toUpperCase(),
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          color: statusColor,
+                                        )),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-                    }
-                  }
-                },
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text((c['title'] ?? '').toString(),
-                              style: const TextStyle(fontWeight: FontWeight.bold)),
-                        ),
-                        if (c['isOverdue'] == true)
-                          Text('OVERDUE',
-                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.red.shade700)),
-                      ],
-                    ),
-                    Text('${r?['name'] ?? '—'} · Room ${c['roomNumber'] ?? '—'} · ${status.toUpperCase()}',
-                        style: const TextStyle(fontSize: 12, color: Colors.black54)),
-                    const SizedBox(height: 8),
-                    if (status != 'resolved' && status != 'closed')
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          if (status == 'open')
-                            OutlinedButton(
-                              onPressed: () => _updateComplaint(id, 'in_progress'),
-                              child: const Text('Start'),
-                            ),
-                          FilledButton(
-                            onPressed: () => _updateComplaint(id, 'resolved'),
-                            child: const Text('Resolve'),
-                          ),
-                        ],
-                      ),
+                    }),
                   ],
-                ),
+                ],
               ),
             ),
-          );
-        }),
+          ),
+        ],
       ],
     );
   }

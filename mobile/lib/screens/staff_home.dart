@@ -1,5 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'dart:typed_data';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
 import '../core/api_client.dart';
 import '../core/models.dart';
@@ -981,6 +985,9 @@ class _StaffHomeState extends State<StaffHome> {
               final atTime = log['at'] != null
                   ? DateTime.tryParse(log['at'].toString())?.toLocal()
                   : null;
+              final dateStr = atTime != null
+                  ? '${atTime.day.toString().padLeft(2, '0')}/${atTime.month.toString().padLeft(2, '0')}/${atTime.year}'
+                  : 'Unknown date';
               final timeStr = atTime != null
                   ? '${atTime.hour.toString().padLeft(2, '0')}:${atTime.minute.toString().padLeft(2, '0')}'
                   : 'Unknown time';
@@ -1016,12 +1023,25 @@ class _StaffHomeState extends State<StaffHome> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            timeStr,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Colors.black54,
-                            ),
+                          Row(
+                            children: [
+                              Text(
+                                dateStr,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.black54,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                timeStr,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.black87,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -1681,6 +1701,14 @@ class _StaffHomeState extends State<StaffHome> {
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Close'),
             ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await _exportOccupancyPdf();
+              },
+              icon: const Icon(Icons.picture_as_pdf, size: 16),
+              label: const Text('Download PDF'),
+            ),
             FilledButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: csv));
@@ -1704,6 +1732,138 @@ class _StaffHomeState extends State<StaffHome> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(e.toString())));
       }
+    }
+  }
+
+  Future<void> _exportOccupancyPdf() async {
+    try {
+      final res = await ApiClient.get('/residents$_hq');
+      final all = _asList(res['residents']);
+      final operational = all.where((r) {
+        final s = (r['status'] ?? '').toString();
+        return s == 'active' || s == 'on_notice';
+      }).toList();
+
+      final hostelName = _selectedHostelId != null && _hostels.isNotEmpty
+          ? _hostels.firstWhere(
+              (h) => h['_id'] == _selectedHostelId,
+              orElse: () => {'name': 'All Hostels'},
+            )['name']
+          : 'All Hostels';
+
+      final pdf = pw.Document();
+
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          build: (context) {
+            return pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Header(
+                  level: 0,
+                  child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    children: [
+                      pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            'Resident Occupancy Report',
+                            style: pw.TextStyle(
+                              fontSize: 20,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                          pw.SizedBox(height: 4),
+                          pw.Text(
+                            'Hostel: $hostelName',
+                            style: const pw.TextStyle(fontSize: 12),
+                          ),
+                        ],
+                      ),
+                      pw.Text(
+                        DateTime.now().toString().split('.')[0],
+                        style: const pw.TextStyle(fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+                pw.SizedBox(height: 16),
+                pw.Text(
+                  'Total Active/On-Notice Residents: ${operational.length}',
+                  style: const pw.TextStyle(fontSize: 12),
+                ),
+                pw.SizedBox(height: 12),
+                pw.TableHelper.fromTextArray(
+                  headers: [
+                    'Name',
+                    'Phone',
+                    'Status',
+                    'Floor',
+                    'Room',
+                    'Bed',
+                    'Joining Date'
+                  ],
+                  data: operational.map((r) {
+                    final room = r['currentRoomId'] is Map
+                        ? r['currentRoomId']
+                        : null;
+                    final bed = r['currentBedId'] is Map
+                        ? r['currentBedId']
+                        : null;
+                    return [
+                      r['name'] ?? '',
+                      r['phone'] ?? '',
+                      r['status'] ?? '',
+                      room?['floor']?.toString() ?? '—',
+                      room?['number']?.toString() ?? '—',
+                      bed?['label']?.toString() ?? '—',
+                      _formatDateForPdf(r['joinedAt']),
+                    ];
+                  }).toList(),
+                  border: pw.TableBorder.all(),
+                  headerStyle: pw.TextStyle(
+                    fontWeight: pw.FontWeight.bold,
+                    fontSize: 11,
+                  ),
+                  cellStyle: const pw.TextStyle(fontSize: 10),
+                  cellAlignment: pw.Alignment.centerLeft,
+                ),
+              ],
+            );
+          },
+        ),
+      );
+
+      // Save and open PDF
+      await Printing.sharePdf(
+        bytes: await pdf.save(),
+        filename: 'occupancy_${DateTime.now().millisecondsSinceEpoch}.pdf',
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Occupancy PDF exported successfully.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+    }
+  }
+
+  String _formatDateForPdf(dynamic dateStr) {
+    try {
+      if (dateStr == null) return '—';
+      final date = DateTime.parse(dateStr.toString());
+      return '${date.day}/${date.month}/${date.year}';
+    } catch (_) {
+      return '—';
     }
   }
 

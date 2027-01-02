@@ -118,6 +118,70 @@ class _BedDetailDialogState extends State<BedDetailDialog> {
     }
   }
 
+  Future<void> _deleteRoom() async {
+    if (!_isOwner) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Room?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Room ${widget.room.number} (Floor ${widget.room.floor})',
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '⚠️  This action is permanent and cannot be undone.',
+              style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'All bed data, history, and records will be deleted.',
+              style: TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete Room'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => _actionLoading = true);
+    try {
+      await ApiClient.delete('/rooms/${widget.room.id}');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Room deleted successfully')),
+        );
+        widget.onRefresh();
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _actionLoading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final resident = widget.bed.currentResidentId;
@@ -277,6 +341,20 @@ class _BedDetailDialogState extends State<BedDetailDialog> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Text('Transfer'),
+                    ),
+                  ],
+                  if (_isOwner && !_isOccupied) ...[
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                      onPressed: _actionLoading ? null : _deleteRoom,
+                      child: _actionLoading
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Delete Room'),
                     ),
                   ],
                 ],

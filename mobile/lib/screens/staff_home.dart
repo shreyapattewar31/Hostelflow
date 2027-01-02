@@ -824,13 +824,7 @@ class _StaffHomeState extends State<StaffHome> {
                                       ),
                                     );
                                   } else if (action == 'delete') {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Delete room not yet implemented',
-                                        ),
-                                      ),
-                                    );
+                                    _showDeleteRoomDialog(room);
                                   }
                                 },
                               ),
@@ -2371,6 +2365,87 @@ class _StaffHomeState extends State<StaffHome> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _showDeleteRoomDialog(Map<String, dynamic> room) async {
+    final roomNumber = room['number']?.toString() ?? 'Unknown';
+    final floor = room['floor']?.toString() ?? '—';
+    final beds = _asList(room['beds'] ?? []);
+    final occupiedBeds = beds.where((b) => 
+      (b['status'] ?? '').toString() == 'occupied' || 
+      (b['status'] ?? '').toString() == 'on_notice'
+    ).length;
+
+    if (occupiedBeds > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Cannot delete room with $occupiedBeds occupied bed(s). '
+            'Please move residents first.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Room?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Room $roomNumber (Floor $floor)',
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '⚠️  This action is permanent and cannot be undone.',
+              style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'All bed data, history, and records will be deleted.',
+              style: TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete Room'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      final roomId = room['_id']?.toString();
+      if (roomId == null) return;
+
+      await ApiClient.delete('/rooms/$roomId');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Room deleted successfully.')),
+        );
+        await _loadAll();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
       }
     }
   }

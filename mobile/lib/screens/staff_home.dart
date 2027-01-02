@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../core/api_client.dart';
 import '../core/models.dart';
 import 'room_management.dart';
@@ -44,7 +45,9 @@ class _StaffHomeState extends State<StaffHome> {
 
   bool get _isWarden => widget.session.user.role == 'warden';
   bool get _isAccountant => widget.session.user.role == 'accountant';
-  bool get _canBill => widget.session.user.role == 'owner' || widget.session.user.role == 'accountant';
+  bool get _canBill =>
+      widget.session.user.role == 'owner' ||
+      widget.session.user.role == 'accountant';
 
   List<Map<String, dynamic>> _asList(dynamic raw) =>
       (raw as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().toList();
@@ -111,7 +114,9 @@ class _StaffHomeState extends State<StaffHome> {
         complaints = _asList(ops[0]['complaints']);
         leaves = _asList(ops[1]['leaves']);
         mealSummary = ops[2];
-        currentMenu = ops[3]['menu'] is Map<String, dynamic> ? ops[3]['menu'] as Map<String, dynamic> : null;
+        currentMenu = ops[3]['menu'] is Map<String, dynamic>
+            ? ops[3]['menu'] as Map<String, dynamic>
+            : null;
         if (_isWarden && ops.length > 4) {
           gateLogs = _asList(ops[4]['logs']);
         }
@@ -159,23 +164,31 @@ class _StaffHomeState extends State<StaffHome> {
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
 
   Future<void> _decideLeave(String id, String decision) async {
     try {
-      final res = await ApiClient.patch('/leaves/$id/decision', {'status': decision});
+      final res = await ApiClient.patch('/leaves/$id/decision', {
+        'status': decision,
+      });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text((res['guardianAlert'] ?? 'Leave $decision').toString())),
+          SnackBar(
+            content: Text(
+              (res['guardianAlert'] ?? 'Leave $decision').toString(),
+            ),
+          ),
         );
       }
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
@@ -185,10 +198,13 @@ class _StaffHomeState extends State<StaffHome> {
     final hostelId = inv['hostelId'] is Map
         ? inv['hostelId']['_id']?.toString()
         : inv['hostelId']?.toString();
-    final residentId = resident?['_id']?.toString() ?? inv['residentId']?.toString();
+    final residentId =
+        resident?['_id']?.toString() ?? inv['residentId']?.toString();
     if (hostelId == null || residentId == null) return;
 
-    final total = ((inv['totalPaise'] as num?) ?? 0) + ((inv['lateFeePaise'] as num?) ?? 0);
+    final total =
+        ((inv['totalPaise'] as num?) ?? 0) +
+        ((inv['lateFeePaise'] as num?) ?? 0);
     final paid = (inv['paidPaise'] as num?) ?? 0;
     final dueRupees = ((total - paid).clamp(0, total) / 100).round();
 
@@ -205,22 +221,39 @@ class _StaffHomeState extends State<StaffHome> {
               TextField(
                 controller: amountCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Amount (INR)', border: OutlineInputBorder()),
+                decoration: const InputDecoration(
+                  labelText: 'Amount (INR)',
+                  border: OutlineInputBorder(),
+                ),
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: mode,
-                decoration: const InputDecoration(labelText: 'Mode', border: OutlineInputBorder()),
+                decoration: const InputDecoration(
+                  labelText: 'Mode',
+                  border: OutlineInputBorder(),
+                ),
                 items: const ['cash', 'upi', 'bank_transfer']
-                    .map((m) => DropdownMenuItem(value: m, child: Text(m.toUpperCase())))
+                    .map(
+                      (m) => DropdownMenuItem(
+                        value: m,
+                        child: Text(m.toUpperCase()),
+                      ),
+                    )
                     .toList(),
                 onChanged: (v) => setLocal(() => mode = v ?? 'cash'),
               ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Record')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Record'),
+            ),
           ],
         ),
       ),
@@ -237,7 +270,9 @@ class _StaffHomeState extends State<StaffHome> {
         'reference': 'MOB-${DateTime.now().millisecondsSinceEpoch}',
       });
       if (mounted) {
-        final rcp = res['payment'] is Map ? res['payment']['receiptNumber'] : '';
+        final rcp = res['payment'] is Map
+            ? res['payment']['receiptNumber']
+            : '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Payment recorded (FIFO). Receipt: $rcp')),
         );
@@ -245,7 +280,8 @@ class _StaffHomeState extends State<StaffHome> {
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
@@ -267,7 +303,10 @@ class _StaffHomeState extends State<StaffHome> {
     }
   }
 
-  Future<void> _openBedDetail(Map<String, dynamic> bedData, Map<String, dynamic> roomData) async {
+  Future<void> _openBedDetail(
+    Map<String, dynamic> bedData,
+    Map<String, dynamic> roomData,
+  ) async {
     try {
       final bed = BedModel.fromJson(bedData);
       final room = RoomModel.fromJson(roomData);
@@ -282,9 +321,8 @@ class _StaffHomeState extends State<StaffHome> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     }
   }
@@ -301,12 +339,30 @@ class _StaffHomeState extends State<StaffHome> {
       if (!_isAccountant) _buildNotices(),
     ];
     final destinations = [
-      const NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Overview'),
-      const NavigationDestination(icon: Icon(Icons.bed_outlined), label: 'Beds'),
-      if (!_isAccountant) const NavigationDestination(icon: Icon(Icons.checklist), label: 'Ops'),
-      if (_canBill) const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), label: 'Billing'),
-      const NavigationDestination(icon: Icon(Icons.people_outline), label: 'Residents'),
-      if (!_isAccountant) const NavigationDestination(icon: Icon(Icons.campaign_outlined), label: 'Notice & Menu'),
+      const NavigationDestination(
+        icon: Icon(Icons.dashboard_outlined),
+        label: 'Overview',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.bed_outlined),
+        label: 'Beds',
+      ),
+      if (!_isAccountant)
+        const NavigationDestination(icon: Icon(Icons.checklist), label: 'Ops'),
+      if (_canBill)
+        const NavigationDestination(
+          icon: Icon(Icons.receipt_long_outlined),
+          label: 'Billing',
+        ),
+      const NavigationDestination(
+        icon: Icon(Icons.people_outline),
+        label: 'Residents',
+      ),
+      if (!_isAccountant)
+        const NavigationDestination(
+          icon: Icon(Icons.campaign_outlined),
+          label: 'Notice & Menu',
+        ),
     ];
 
     final safeTab = _tab.clamp(0, tabs.length - 1);
@@ -316,14 +372,22 @@ class _StaffHomeState extends State<StaffHome> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.session.user.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-            Text('$roleLabel · ${widget.session.org?.name ?? 'HostelFlow'}',
-                style: const TextStyle(fontSize: 11, color: Colors.black54)),
+            Text(
+              widget.session.user.name,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            Text(
+              '$roleLabel · ${widget.session.org?.name ?? 'HostelFlow'}',
+              style: const TextStyle(fontSize: 11, color: Colors.black54),
+            ),
           ],
         ),
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _loadAll),
-          IconButton(icon: const Icon(Icons.logout), onPressed: widget.onSignOut),
+          IconButton(
+            icon: const Icon(Icons.logout),
+            onPressed: widget.onSignOut,
+          ),
         ],
       ),
       body: Column(
@@ -339,11 +403,16 @@ class _StaffHomeState extends State<StaffHome> {
                   isDense: true,
                 ),
                 items: [
-                  const DropdownMenuItem<String?>(value: null, child: Text('All Assigned Hostels')),
-                  ..._hostels.map((h) => DropdownMenuItem<String?>(
-                        value: h['_id']?.toString(),
-                        child: Text((h['name'] ?? '').toString()),
-                      )),
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('All Assigned Hostels'),
+                  ),
+                  ..._hostels.map(
+                    (h) => DropdownMenuItem<String?>(
+                      value: h['_id']?.toString(),
+                      child: Text((h['name'] ?? '').toString()),
+                    ),
+                  ),
                 ],
                 onChanged: (v) {
                   setState(() => _selectedHostelId = v);
@@ -355,8 +424,13 @@ class _StaffHomeState extends State<StaffHome> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
-                    ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)))
-                    : RefreshIndicator(onRefresh: _loadAll, child: tabs[safeTab]),
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(_error!),
+                    ),
+                  )
+                : RefreshIndicator(onRefresh: _loadAll, child: tabs[safeTab]),
           ),
         ],
       ),
@@ -373,18 +447,28 @@ class _StaffHomeState extends State<StaffHome> {
     final ops = _dashboard?['operations'] as Map<String, dynamic>? ?? {};
 
     Widget kpi(String label, String value, Color color) => Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
-                const SizedBox(height: 4),
-                Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color)),
-              ],
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
             ),
-          ),
-        );
+            const SizedBox(height: 4),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
 
     // Warden-specific KPIs (occupancy, bed allotment, bed vacancy, maintenance, complaints, leaves)
     if (_isWarden) {
@@ -400,13 +484,35 @@ class _StaffHomeState extends State<StaffHome> {
             mainAxisSpacing: 8,
             children: [
               kpi('Occupancy', '${occ['occupancyRate'] ?? 0}%', Colors.indigo),
-              kpi('Occupied Beds', '${occ['occupiedBeds'] ?? 0}', Colors.blue.shade700),
-              kpi('Vacant Beds', '${occ['vacantBeds'] ?? 0}', Colors.green.shade700),
-              kpi('Under Maintenance', '${occ['maintenanceBeds'] ?? 0}', Colors.orange.shade800),
-              kpi('Open Complaints', '${ops['openComplaints'] ?? 0}', Colors.red.shade700),
-              kpi('Pending Leaves', '${ops['pendingLeaves'] ?? 0}', Colors.purple.shade700),
+              kpi(
+                'Occupied Beds',
+                '${occ['occupiedBeds'] ?? 0}',
+                Colors.blue.shade700,
+              ),
+              kpi(
+                'Vacant Beds',
+                '${occ['vacantBeds'] ?? 0}',
+                Colors.green.shade700,
+              ),
+              kpi(
+                'Under Maintenance',
+                '${occ['maintenanceBeds'] ?? 0}',
+                Colors.orange.shade800,
+              ),
+              kpi(
+                'Open Complaints',
+                '${ops['openComplaints'] ?? 0}',
+                Colors.red.shade700,
+              ),
+              kpi(
+                'Pending Leaves',
+                '${ops['pendingLeaves'] ?? 0}',
+                Colors.purple.shade700,
+              ),
             ],
           ),
+          const SizedBox(height: 20),
+          _buildRecentGateMovements(),
         ],
       );
     }
@@ -424,11 +530,23 @@ class _StaffHomeState extends State<StaffHome> {
           mainAxisSpacing: 8,
           children: [
             kpi('Occupancy', '${occ['occupancyRate'] ?? 0}%', Colors.indigo),
-            kpi('Vacant Beds', '${occ['vacantBeds'] ?? 0} / ${occ['totalBeds'] ?? 0}', Colors.green.shade700),
+            kpi(
+              'Vacant Beds',
+              '${occ['vacantBeds'] ?? 0} / ${occ['totalBeds'] ?? 0}',
+              Colors.green.shade700,
+            ),
             kpi('Collected', '₹0', Colors.teal.shade700),
             kpi('Open Dues', '₹0', Colors.red.shade700),
-            kpi('Open Issues', '${ops['openComplaints'] ?? 0}', Colors.orange.shade800),
-            kpi('Pending Leaves', '${ops['pendingLeaves'] ?? 0}', Colors.purple.shade700),
+            kpi(
+              'Open Issues',
+              '${ops['openComplaints'] ?? 0}',
+              Colors.orange.shade800,
+            ),
+            kpi(
+              'Pending Leaves',
+              '${ops['pendingLeaves'] ?? 0}',
+              Colors.purple.shade700,
+            ),
           ],
         ),
       ],
@@ -437,6 +555,38 @@ class _StaffHomeState extends State<StaffHome> {
 
   Widget _buildBedMap() {
     final floors = _asList(_bedMap?['floors']);
+
+    // Calculate KPI statistics
+    int vacantCount = 0,
+        reservedCount = 0,
+        occupiedCount = 0,
+        onNoticeCount = 0,
+        maintenanceCount = 0;
+    for (final floor in floors) {
+      for (final room in _asList(floor['rooms'])) {
+        for (final bed in _asList(room['beds'])) {
+          final status = (bed['status'] ?? 'vacant').toString();
+          switch (status) {
+            case 'vacant':
+              vacantCount++;
+              break;
+            case 'reserved':
+              reservedCount++;
+              break;
+            case 'occupied':
+              occupiedCount++;
+              break;
+            case 'on_notice':
+              onNoticeCount++;
+              break;
+            case 'maintenance':
+              maintenanceCount++;
+              break;
+          }
+        }
+      }
+    }
+
     if (floors.isEmpty) {
       return ListView(
         padding: const EdgeInsets.all(24),
@@ -471,6 +621,84 @@ class _StaffHomeState extends State<StaffHome> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        // KPI Badges
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Bed Status',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    Chip(
+                      label: Text(
+                        'Vacant: $vacantCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      backgroundColor: const Color(0xFF10b981).withAlpha(60),
+                      labelStyle: const TextStyle(color: Color(0xFF10b981)),
+                    ),
+                    Chip(
+                      label: Text(
+                        'Reserved: $reservedCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      backgroundColor: const Color(0xFFf59e0b).withAlpha(60),
+                      labelStyle: const TextStyle(color: Color(0xFFf59e0b)),
+                    ),
+                    Chip(
+                      label: Text(
+                        'Occupied: $occupiedCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      backgroundColor: const Color(0xFF3b82f6).withAlpha(60),
+                      labelStyle: const TextStyle(color: Color(0xFF3b82f6)),
+                    ),
+                    Chip(
+                      label: Text(
+                        'On Notice: $onNoticeCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      backgroundColor: const Color(0xFFa855f7).withAlpha(60),
+                      labelStyle: const TextStyle(color: Color(0xFFa855f7)),
+                    ),
+                    Chip(
+                      label: Text(
+                        'Maintenance: $maintenanceCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      backgroundColor: const Color(0xFF6b7280).withAlpha(60),
+                      labelStyle: const TextStyle(color: Color(0xFF6b7280)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
         Row(
           children: [
             Expanded(
@@ -478,11 +706,26 @@ class _StaffHomeState extends State<StaffHome> {
                 spacing: 8,
                 runSpacing: 4,
                 children: const [
-                  Chip(label: Text('Vacant', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFDCFCE7)),
-                  Chip(label: Text('Reserved', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFFEF3C7)),
-                  Chip(label: Text('Occupied', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFE0E7FF)),
-                  Chip(label: Text('On Notice', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFF3E8FF)),
-                  Chip(label: Text('Maint.', style: TextStyle(fontSize: 10)), backgroundColor: Color(0xFFE5E7EB)),
+                  Chip(
+                    label: Text('Vacant', style: TextStyle(fontSize: 10)),
+                    backgroundColor: Color(0xFFDCFCE7),
+                  ),
+                  Chip(
+                    label: Text('Reserved', style: TextStyle(fontSize: 10)),
+                    backgroundColor: Color(0xFFFEF3C7),
+                  ),
+                  Chip(
+                    label: Text('Occupied', style: TextStyle(fontSize: 10)),
+                    backgroundColor: Color(0xFFE0E7FF),
+                  ),
+                  Chip(
+                    label: Text('On Notice', style: TextStyle(fontSize: 10)),
+                    backgroundColor: Color(0xFFF3E8FF),
+                  ),
+                  Chip(
+                    label: Text('Maint.', style: TextStyle(fontSize: 10)),
+                    backgroundColor: Color(0xFFE5E7EB),
+                  ),
                 ],
               ),
             ),
@@ -497,8 +740,8 @@ class _StaffHomeState extends State<StaffHome> {
                     ),
                   ),
                 ),
-                icon: const Icon(Icons.edit, size: 18),
-                label: const Text('Manage', style: TextStyle(fontSize: 12)),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add Rooms', style: TextStyle(fontSize: 12)),
               ),
           ],
         ),
@@ -510,11 +753,17 @@ class _StaffHomeState extends State<StaffHome> {
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text('Floor ${f['floor']}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                child: Text(
+                  'Floor ${f['floor']}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
               ),
               ...rooms.map((room) {
                 final beds = _asList(room['beds']);
+                final sharing = beds.length;
                 return Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: Padding(
@@ -522,36 +771,115 @@ class _StaffHomeState extends State<StaffHome> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Room ${room['number']} · ${formatINR(room['baseRentPaise'] as num?)}/mo',
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
-                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Room ${room['number']}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${sharing} Bed${sharing > 1 ? 's' : ''} · ${formatINR(room['baseRentPaise'] as num?)}/mo',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.black54,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (widget.session.user.role == 'owner')
+                              PopupMenuButton<String>(
+                                itemBuilder: (ctx) => [
+                                  const PopupMenuItem(
+                                    value: 'edit',
+                                    child: Text('Edit'),
+                                  ),
+                                  const PopupMenuItem(
+                                    value: 'delete',
+                                    child: Text('Delete'),
+                                  ),
+                                ],
+                                onSelected: (action) {
+                                  if (action == 'edit') {
+                                    // Navigate to edit room screen
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Edit room not yet implemented',
+                                        ),
+                                      ),
+                                    );
+                                  } else if (action == 'delete') {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Delete room not yet implemented',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: beds.map((b) {
                             final status = (b['status'] ?? 'vacant').toString();
-                            final res = b['currentResidentId'] is Map ? b['currentResidentId'] : null;
-                            final bedId = b['_id']?.toString() ?? '';
-                            
+                            final res = b['currentResidentId'] is Map
+                                ? b['currentResidentId']
+                                : null;
+
                             return GestureDetector(
-                              onLongPress: _isWarden ? () => _showBedActionMenu(b, room) : null,
+                              onLongPress: _isWarden
+                                  ? () => _showBedActionMenu(b, room)
+                                  : null,
                               onTap: () => _openBedDetail(b, room),
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
                                 decoration: BoxDecoration(
                                   color: _bedColor(status),
                                   borderRadius: BorderRadius.circular(8),
-                                  border: _isWarden ? Border.all(color: Colors.grey.shade400) : null,
+                                  border: _isWarden
+                                      ? Border.all(color: Colors.grey.shade400)
+                                      : null,
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('Bed ${b['label']}',
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                    Text(res?['name']?.toString() ?? status.toUpperCase(),
-                                        style: const TextStyle(fontSize: 11)),
+                                    Text(
+                                      'Bed ${b['label']}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    Text(
+                                      res?['name']?.toString() ??
+                                          status.toUpperCase(),
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
                                     if (_isWarden)
-                                      const Text('(long press)', style: TextStyle(fontSize: 8, color: Colors.grey)),
+                                      const Text(
+                                        '(long press)',
+                                        style: TextStyle(
+                                          fontSize: 8,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),
@@ -570,18 +898,187 @@ class _StaffHomeState extends State<StaffHome> {
     );
   }
 
+  Widget _buildRecentGateMovements() {
+    final recentLogs = _gateLogs.take(10).toList();
+
+    if (recentLogs.isEmpty) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Recent Gate Movements',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  GestureDetector(
+                    onTap: () =>
+                        setState(() => _tab = 2), // Navigate to Ops tab
+                    child: const Text(
+                      'Open Ops & Gate →',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.indigo,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'No recent gate movements',
+                style: TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Recent Gate Movements',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                GestureDetector(
+                  onTap: () => setState(() => _tab = 2), // Navigate to Ops tab
+                  child: const Text(
+                    'Open Ops & Gate →',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.indigo,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ...recentLogs.map((log) {
+              final resident = log['residentId'] is Map
+                  ? log['residentId']
+                  : null;
+              final residentName =
+                  resident?['name']?.toString() ?? 'Unknown Resident';
+              final direction = (log['direction'] ?? 'entry')
+                  .toString()
+                  .toLowerCase();
+              final atTime = log['at'] != null
+                  ? DateTime.tryParse(log['at'].toString())?.toLocal()
+                  : null;
+              final timeStr = atTime != null
+                  ? '${atTime.hour.toString().padLeft(2, '0')}:${atTime.minute.toString().padLeft(2, '0')}'
+                  : 'Unknown time';
+
+              final isEntry = direction == 'entry';
+              final statusColor = isEntry
+                  ? const Color(0xFF10b981)
+                  : const Color(0xFFf59e0b);
+              final statusLabel = isEntry ? 'ENTRY' : 'EXIT';
+
+              return Container(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 10,
+                  horizontal: 10,
+                ),
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade50,
+                  border: Border.all(color: Colors.grey.shade200),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            residentName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            timeStr,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.black54,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusColor.withAlpha(30),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        statusLabel,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: statusColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildOperations() {
-    final pendingLeaves = _leaves.where((l) => l['status'] == 'pending').toList();
-    final approvedLeaves = _leaves.where((l) => l['status'] == 'approved').toList();
-    final rejectedLeaves = _leaves.where((l) => l['status'] == 'rejected').toList();
-    final returnedLeaves = _leaves.where((l) => l['status'] == 'returned').toList();
-    final cancelledLeaves = _leaves.where((l) => l['status'] == 'cancelled').toList();
-    final allProcessedLeaves = [...approvedLeaves, ...rejectedLeaves, ...returnedLeaves, ...cancelledLeaves].toList();
+    final pendingLeaves = _leaves
+        .where((l) => l['status'] == 'pending')
+        .toList();
+    final approvedLeaves = _leaves
+        .where((l) => l['status'] == 'approved')
+        .toList();
+    final rejectedLeaves = _leaves
+        .where((l) => l['status'] == 'rejected')
+        .toList();
+    final returnedLeaves = _leaves
+        .where((l) => l['status'] == 'returned')
+        .toList();
+    final cancelledLeaves = _leaves
+        .where((l) => l['status'] == 'cancelled')
+        .toList();
+    final allProcessedLeaves = [
+      ...approvedLeaves,
+      ...rejectedLeaves,
+      ...returnedLeaves,
+      ...cancelledLeaves,
+    ].toList();
 
     // Late returns: OPS-5 requirement - filter logs with isLateReturn=true (Warden-specific)
-    final lateReturns = _isWarden 
-      ? _gateLogs.where((log) => log['isLateReturn'] == true).toList()
-      : [];
+    final lateReturns = _isWarden
+        ? _gateLogs.where((log) => log['isLateReturn'] == true).toList()
+        : [];
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -598,27 +1095,42 @@ class _StaffHomeState extends State<StaffHome> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.warning_amber_rounded, size: 18, color: Colors.red),
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 18,
+                        color: Colors.red,
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
-                        child: Text('Late Returns (${lateReturns.length})', 
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.red)),
+                        child: Text(
+                          'Late Returns (${lateReturns.length})',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.red,
+                          ),
+                        ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 10),
                   ...lateReturns.take(10).map((log) {
-                    final r = log['residentId'] is Map ? log['residentId'] : null;
+                    final r = log['residentId'] is Map
+                        ? log['residentId']
+                        : null;
                     final rName = r?['name']?.toString() ?? 'Unknown';
-                    final atTime = log['at'] != null 
-                      ? DateTime.tryParse(log['at'].toString())?.toLocal() 
-                      : null;
+                    final atTime = log['at'] != null
+                        ? DateTime.tryParse(log['at'].toString())?.toLocal()
+                        : null;
                     final timeStr = atTime != null
-                      ? '${atTime.year}-${atTime.month.toString().padLeft(2, '0')}-${atTime.day.toString().padLeft(2, '0')} ${atTime.hour.toString().padLeft(2, '0')}:${atTime.minute.toString().padLeft(2, '0')}'
-                      : 'Unknown time';
-                    
+                        ? '${atTime.year}-${atTime.month.toString().padLeft(2, '0')}-${atTime.day.toString().padLeft(2, '0')} ${atTime.hour.toString().padLeft(2, '0')}:${atTime.minute.toString().padLeft(2, '0')}'
+                        : 'Unknown time';
+
                     return Container(
-                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 8,
+                        horizontal: 10,
+                      ),
                       margin: const EdgeInsets.only(bottom: 8),
                       decoration: BoxDecoration(
                         color: Colors.white,
@@ -631,14 +1143,28 @@ class _StaffHomeState extends State<StaffHome> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(rName, 
-                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                                Text('Returned: $timeStr', 
-                                  style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                Text(
+                                  rName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                Text(
+                                  'Returned: $timeStr',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.black54,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                          const Icon(Icons.schedule, size: 16, color: Colors.red),
+                          const Icon(
+                            Icons.schedule,
+                            size: 16,
+                            color: Colors.red,
+                          ),
                         ],
                       ),
                     );
@@ -646,8 +1172,14 @@ class _StaffHomeState extends State<StaffHome> {
                   if (lateReturns.length > 10)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: Text('... and ${lateReturns.length - 10} more',
-                        style: const TextStyle(fontSize: 11, color: Colors.black54, fontStyle: FontStyle.italic)),
+                      child: Text(
+                        '... and ${lateReturns.length - 10} more',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.black54,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
                     ),
                 ],
               ),
@@ -655,11 +1187,16 @@ class _StaffHomeState extends State<StaffHome> {
           ),
         ],
         // Pending Leaves with action buttons
-        Text('Pending Leaves (${pendingLeaves.length})',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        Text(
+          'Pending Leaves (${pendingLeaves.length})',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
         const SizedBox(height: 8),
         if (pendingLeaves.isEmpty)
-          const Text('No pending leave requests.', style: TextStyle(color: Colors.black54)),
+          const Text(
+            'No pending leave requests.',
+            style: TextStyle(color: Colors.black54),
+          ),
         ...pendingLeaves.map((l) {
           final r = l['residentId'] is Map ? l['residentId'] : null;
           final id = (l['_id'] ?? '').toString();
@@ -670,7 +1207,9 @@ class _StaffHomeState extends State<StaffHome> {
               child: GestureDetector(
                 onTap: () async {
                   try {
-                    final detail = await ApiClientRoomBedHelpers.getLeaveDetail(id);
+                    final detail = await ApiClientRoomBedHelpers.getLeaveDetail(
+                      id,
+                    );
                     if (mounted) {
                       await showDialog(
                         context: context,
@@ -683,17 +1222,22 @@ class _StaffHomeState extends State<StaffHome> {
                     }
                   } catch (e) {
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text('Error: $e')));
                     }
                   }
                 },
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${r?['name'] ?? 'Resident'} · ${formatDate(l['from'])} → ${formatDate(l['to'])}',
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                    Text('${l['reason'] ?? ''} (${l['destination'] ?? '—'})',
-                        style: const TextStyle(fontSize: 13)),
+                    Text(
+                      '${r?['name'] ?? 'Resident'} · ${formatDate(l['from'])} → ${formatDate(l['to'])}',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    Text(
+                      '${l['reason'] ?? ''} (${l['destination'] ?? '—'})',
+                      style: const TextStyle(fontSize: 13),
+                    ),
                     const SizedBox(height: 8),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
@@ -725,18 +1269,28 @@ class _StaffHomeState extends State<StaffHome> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 GestureDetector(
-                  onTap: () => setState(() => _expandComplaintsHistory = !_expandComplaintsHistory),
+                  onTap: () => setState(
+                    () => _expandComplaintsHistory = !_expandComplaintsHistory,
+                  ),
                   child: Row(
                     children: [
                       Icon(
-                        _expandComplaintsHistory ? Icons.expand_less : Icons.expand_more,
+                        _expandComplaintsHistory
+                            ? Icons.expand_less
+                            : Icons.expand_more,
                         size: 20,
                         color: Colors.indigo,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text('Complaints (${_complaints.length})',
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.indigo)),
+                        child: Text(
+                          'Complaints (${_complaints.length})',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.indigo,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -746,7 +1300,10 @@ class _StaffHomeState extends State<StaffHome> {
                   if (_complaints.isEmpty)
                     const Padding(
                       padding: EdgeInsets.all(8),
-                      child: Text('No complaints recorded.', style: TextStyle(color: Colors.black54)),
+                      child: Text(
+                        'No complaints recorded.',
+                        style: TextStyle(color: Colors.black54),
+                      ),
                     )
                   else
                     ..._complaints.map((c) {
@@ -756,7 +1313,10 @@ class _StaffHomeState extends State<StaffHome> {
                       return GestureDetector(
                         onTap: () async {
                           try {
-                            final detail = await ApiClientRoomBedHelpers.getComplaintDetail(id);
+                            final detail =
+                                await ApiClientRoomBedHelpers.getComplaintDetail(
+                                  id,
+                                );
                             if (mounted) {
                               await showDialog(
                                 context: context,
@@ -769,12 +1329,17 @@ class _StaffHomeState extends State<StaffHome> {
                             }
                           } catch (e) {
                             if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Error: $e')),
+                              );
                             }
                           }
                         },
                         child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 10,
+                            horizontal: 8,
+                          ),
                           margin: const EdgeInsets.only(bottom: 8),
                           decoration: BoxDecoration(
                             color: Colors.grey.shade50,
@@ -788,25 +1353,43 @@ class _StaffHomeState extends State<StaffHome> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text((c['title'] ?? '').toString(),
-                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                                    Text(
+                                      (c['title'] ?? '').toString(),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12,
+                                      ),
+                                    ),
                                     const SizedBox(height: 2),
-                                    Text('${r?['name'] ?? '—'} · Room ${c['roomNumber'] ?? '—'}',
-                                        style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                    Text(
+                                      '${r?['name'] ?? '—'} · Room ${c['roomNumber'] ?? '—'}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.black54,
+                                      ),
+                                    ),
                                     const SizedBox(height: 2),
-                                    Text(status.toUpperCase(),
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                          color: status == 'resolved' ? Colors.green.shade700 : Colors.orange.shade700,
-                                        )),
+                                    Text(
+                                      status.toUpperCase(),
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                        color: status == 'resolved'
+                                            ? Colors.green.shade700
+                                            : Colors.orange.shade700,
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ),
                               if (c['isOverdue'] == true)
                                 const Padding(
                                   padding: EdgeInsets.only(left: 8),
-                                  child: Icon(Icons.warning, size: 16, color: Colors.red),
+                                  child: Icon(
+                                    Icons.warning,
+                                    size: 16,
+                                    color: Colors.red,
+                                  ),
                                 ),
                             ],
                           ),
@@ -828,18 +1411,28 @@ class _StaffHomeState extends State<StaffHome> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   GestureDetector(
-                    onTap: () => setState(() => _expandLeaveHistory = !_expandLeaveHistory),
+                    onTap: () => setState(
+                      () => _expandLeaveHistory = !_expandLeaveHistory,
+                    ),
                     child: Row(
                       children: [
                         Icon(
-                          _expandLeaveHistory ? Icons.expand_less : Icons.expand_more,
+                          _expandLeaveHistory
+                              ? Icons.expand_less
+                              : Icons.expand_more,
                           size: 20,
                           color: Colors.indigo,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Text('Leave History (${allProcessedLeaves.length})',
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.indigo)),
+                          child: Text(
+                            'Leave History (${allProcessedLeaves.length})',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.indigo,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -851,12 +1444,17 @@ class _StaffHomeState extends State<StaffHome> {
                       final id = (l['_id'] ?? '').toString();
                       final status = (l['status'] ?? 'pending').toString();
                       final isApproved = status == 'approved';
-                      final statusColor = isApproved ? Colors.green.shade700 : Colors.red.shade700;
+                      final statusColor = isApproved
+                          ? Colors.green.shade700
+                          : Colors.red.shade700;
 
                       return GestureDetector(
                         onTap: () async {
                           try {
-                            final detail = await ApiClientRoomBedHelpers.getLeaveDetail(id);
+                            final detail =
+                                await ApiClientRoomBedHelpers.getLeaveDetail(
+                                  id,
+                                );
                             if (mounted) {
                               await showDialog(
                                 context: context,
@@ -869,12 +1467,17 @@ class _StaffHomeState extends State<StaffHome> {
                             }
                           } catch (e) {
                             if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Error: $e')),
+                              );
                             }
                           }
                         },
                         child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 10,
+                            horizontal: 8,
+                          ),
                           margin: const EdgeInsets.only(bottom: 8),
                           decoration: BoxDecoration(
                             color: Colors.grey.shade50,
@@ -888,18 +1491,30 @@ class _StaffHomeState extends State<StaffHome> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('${r?['name'] ?? 'Resident'} · ${formatDate(l['from'])} → ${formatDate(l['to'])}',
-                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                                    Text(
+                                      '${r?['name'] ?? 'Resident'} · ${formatDate(l['from'])} → ${formatDate(l['to'])}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12,
+                                      ),
+                                    ),
                                     const SizedBox(height: 2),
-                                    Text('${l['reason'] ?? ''} (${l['destination'] ?? '—'})',
-                                        style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                    Text(
+                                      '${l['reason'] ?? ''} (${l['destination'] ?? '—'})',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.black54,
+                                      ),
+                                    ),
                                     const SizedBox(height: 2),
-                                    Text(status.toUpperCase(),
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                          color: statusColor,
-                                        )),
+                                    Text(
+                                      status.toUpperCase(),
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                        color: statusColor,
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -931,7 +1546,9 @@ class _StaffHomeState extends State<StaffHome> {
       itemBuilder: (_, i) {
         final inv = _invoices[i];
         final r = inv['residentId'] is Map ? inv['residentId'] : null;
-        final total = ((inv['totalPaise'] as num?) ?? 0) + ((inv['lateFeePaise'] as num?) ?? 0);
+        final total =
+            ((inv['totalPaise'] as num?) ?? 0) +
+            ((inv['lateFeePaise'] as num?) ?? 0);
         final paid = (inv['paidPaise'] as num?) ?? 0;
         final due = (total - paid).clamp(0, total);
         final status = (inv['status'] ?? 'unpaid').toString();
@@ -940,7 +1557,9 @@ class _StaffHomeState extends State<StaffHome> {
           child: ListTile(
             onTap: () async {
               try {
-                final detail = await ApiClientRoomBedHelpers.getInvoiceDetail(inv['_id']?.toString() ?? '');
+                final detail = await ApiClientRoomBedHelpers.getInvoiceDetail(
+                  inv['_id']?.toString() ?? '',
+                );
                 if (mounted) {
                   await showDialog(
                     context: context,
@@ -953,18 +1572,31 @@ class _StaffHomeState extends State<StaffHome> {
                 }
               } catch (e) {
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(SnackBar(content: Text('Error: $e')));
                 }
               }
             },
-            title: Text('${r?['name'] ?? 'Resident'} · ${inv['invoiceNumber']}',
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-            subtitle: Text('${inv['period']} · Paid ${formatINR(paid)} / ${formatINR(total)}'),
+            title: Text(
+              '${r?['name'] ?? 'Resident'} · ${inv['invoiceNumber']}',
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+            ),
+            subtitle: Text(
+              '${inv['period']} · Paid ${formatINR(paid)} / ${formatINR(total)}',
+            ),
             trailing: status == 'paid' || status == 'reversed'
-                ? Chip(label: Text(status.toUpperCase(), style: const TextStyle(fontSize: 10)))
+                ? Chip(
+                    label: Text(
+                      status.toUpperCase(),
+                      style: const TextStyle(fontSize: 10),
+                    ),
+                  )
                 : FilledButton(
                     onPressed: () => _recordPayment(inv),
-                    child: Text('Pay ${formatINR(due)}', style: const TextStyle(fontSize: 12)),
+                    child: Text(
+                      'Pay ${formatINR(due)}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
           ),
         );
@@ -972,7 +1604,8 @@ class _StaffHomeState extends State<StaffHome> {
     );
   }
 
-  String _csvEscape(dynamic v) => '"${(v ?? '').toString().replaceAll('"', '""')}"';
+  String _csvEscape(dynamic v) =>
+      '"${(v ?? '').toString().replaceAll('"', '""')}"';
 
   Future<void> _exportOccupancyCsv() async {
     try {
@@ -1031,7 +1664,10 @@ class _StaffHomeState extends State<StaffHome> {
                   child: SingleChildScrollView(
                     child: SelectableText(
                       csv,
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                      ),
                     ),
                   ),
                 ),
@@ -1039,14 +1675,19 @@ class _StaffHomeState extends State<StaffHome> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
             FilledButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: csv));
                 if (ctx.mounted) Navigator.pop(ctx);
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Occupancy CSV copied to clipboard.')),
+                    const SnackBar(
+                      content: Text('Occupancy CSV copied to clipboard.'),
+                    ),
                   );
                 }
               },
@@ -1058,14 +1699,19 @@ class _StaffHomeState extends State<StaffHome> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
 
   Widget _buildResidents() {
     final visibleResidents = _isWarden
-        ? _residents.where((r) => r['status'] == 'active' || r['status'] == 'on_notice').toList()
+        ? _residents
+              .where(
+                (r) => r['status'] == 'active' || r['status'] == 'on_notice',
+              )
+              .toList()
         : _residents;
 
     return ListView(
@@ -1086,14 +1732,24 @@ class _StaffHomeState extends State<StaffHome> {
         if (visibleResidents.isEmpty)
           const Padding(
             padding: EdgeInsets.all(24),
-            child: Center(child: Text('No active or on-notice residents found.')),
+            child: Center(
+              child: Text('No active or on-notice residents found.'),
+            ),
           )
         else
           ...visibleResidents.map((r) {
-            final room = r['currentRoomId'] is Map ? r['currentRoomId']['number']?.toString() : '—';
-            final floor = r['currentRoomId'] is Map ? r['currentRoomId']['floor']?.toString() : null;
-            final bed = r['currentBedId'] is Map ? r['currentBedId']['label']?.toString() : '—';
-            final hostel = r['hostelId'] is Map ? r['hostelId']['name']?.toString() : null;
+            final room = r['currentRoomId'] is Map
+                ? r['currentRoomId']['number']?.toString()
+                : '—';
+            final floor = r['currentRoomId'] is Map
+                ? r['currentRoomId']['floor']?.toString()
+                : null;
+            final bed = r['currentBedId'] is Map
+                ? r['currentBedId']['label']?.toString()
+                : '—';
+            final hostel = r['hostelId'] is Map
+                ? r['hostelId']['name']?.toString()
+                : null;
             final status = (r['status'] ?? '').toString();
             final dues = (r['openDuesPaise'] as num?) ?? 0;
             return Card(
@@ -1101,7 +1757,10 @@ class _StaffHomeState extends State<StaffHome> {
               child: ListTile(
                 onTap: () async {
                   try {
-                    final detail = await ApiClientRoomBedHelpers.getResidentDetail(r['_id']?.toString() ?? '');
+                    final detail =
+                        await ApiClientRoomBedHelpers.getResidentDetail(
+                          r['_id']?.toString() ?? '',
+                        );
                     if (mounted) {
                       await showDialog(
                         context: context,
@@ -1114,20 +1773,26 @@ class _StaffHomeState extends State<StaffHome> {
                     }
                   } catch (e) {
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text('Error: $e')));
                     }
                   }
                 },
                 title: Row(
                   children: [
                     Flexible(
-                      child: Text((r['name'] ?? '').toString(),
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                          overflow: TextOverflow.ellipsis),
+                      child: Text(
+                        (r['name'] ?? '').toString(),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     if (r['isMinor'] == true) ...[
                       const SizedBox(width: 6),
-                      const Chip(label: Text('Minor', style: TextStyle(fontSize: 9)), visualDensity: VisualDensity.compact),
+                      const Chip(
+                        label: Text('Minor', style: TextStyle(fontSize: 9)),
+                        visualDensity: VisualDensity.compact,
+                      ),
                     ],
                   ],
                 ),
@@ -1139,14 +1804,19 @@ class _StaffHomeState extends State<StaffHome> {
                 isThreeLine: _isWarden,
                 trailing: _isWarden
                     ? Chip(
-                        label: Text(status.replaceAll('_', ' ').toUpperCase(), style: const TextStyle(fontSize: 10)),
+                        label: Text(
+                          status.replaceAll('_', ' ').toUpperCase(),
+                          style: const TextStyle(fontSize: 10),
+                        ),
                         visualDensity: VisualDensity.compact,
                       )
                     : Text(
                         formatINR(dues),
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
-                          color: dues > 0 ? Colors.red.shade700 : Colors.green.shade700,
+                          color: dues > 0
+                              ? Colors.red.shade700
+                              : Colors.green.shade700,
                         ),
                       ),
               ),
@@ -1159,16 +1829,31 @@ class _StaffHomeState extends State<StaffHome> {
   String _formatDateYmd(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  Future<void> _showMenuEditorDialog({Map<String, dynamic>? existing, bool copyToNextWeek = false}) async {
-    const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  Future<void> _showMenuEditorDialog({
+    Map<String, dynamic>? existing,
+    bool copyToNextWeek = false,
+  }) async {
+    const dayNames = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ];
     final existingDays = _asList(existing?['days']);
     final baseDate = existing?['weekStart'] != null
-        ? (DateTime.tryParse(existing!['weekStart'].toString()) ?? DateTime.now())
+        ? (DateTime.tryParse(existing!['weekStart'].toString()) ??
+              DateTime.now())
         : DateTime.now().subtract(Duration(days: DateTime.now().weekday - 1));
-    final initialDate = copyToNextWeek ? baseDate.add(const Duration(days: 7)) : baseDate;
+    final initialDate = copyToNextWeek
+        ? baseDate.add(const Duration(days: 7))
+        : baseDate;
     String weekStart = _formatDateYmd(initialDate);
 
-    String? hostelId = (_selectedHostelId != null && _selectedHostelId!.isNotEmpty)
+    String? hostelId =
+        (_selectedHostelId != null && _selectedHostelId!.isNotEmpty)
         ? _selectedHostelId
         : (_hostels.isNotEmpty ? _hostels.first['_id']?.toString() : null);
 
@@ -1180,20 +1865,28 @@ class _StaffHomeState extends State<StaffHome> {
         (d) => d['day']?.toString().toLowerCase() == dayNames[i].toLowerCase(),
         orElse: () => <String, dynamic>{},
       );
-      bCtrls.add(TextEditingController(text: (match['breakfast'] ?? '').toString()));
-      lCtrls.add(TextEditingController(text: (match['lunch'] ?? '').toString()));
-      dCtrls.add(TextEditingController(text: (match['dinner'] ?? '').toString()));
+      bCtrls.add(
+        TextEditingController(text: (match['breakfast'] ?? '').toString()),
+      );
+      lCtrls.add(
+        TextEditingController(text: (match['lunch'] ?? '').toString()),
+      );
+      dCtrls.add(
+        TextEditingController(text: (match['dinner'] ?? '').toString()),
+      );
     }
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          title: Text(copyToNextWeek
-              ? 'Copy Menu to Next Week'
-              : existing != null
-                  ? 'Edit Weekly Menu'
-                  : 'Create Weekly Menu'),
+          title: Text(
+            copyToNextWeek
+                ? 'Copy Menu to Next Week'
+                : existing != null
+                ? 'Edit Weekly Menu'
+                : 'Create Weekly Menu',
+          ),
           content: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
@@ -1204,9 +1897,17 @@ class _StaffHomeState extends State<StaffHome> {
                   if (_hostels.length > 1) ...[
                     DropdownButtonFormField<String>(
                       initialValue: hostelId,
-                      decoration: const InputDecoration(labelText: 'Hostel *', border: OutlineInputBorder()),
+                      decoration: const InputDecoration(
+                        labelText: 'Hostel *',
+                        border: OutlineInputBorder(),
+                      ),
                       items: _hostels
-                          .map((h) => DropdownMenuItem(value: h['_id'].toString(), child: Text((h['name'] ?? '').toString())))
+                          .map(
+                            (h) => DropdownMenuItem(
+                              value: h['_id'].toString(),
+                              child: Text((h['name'] ?? '').toString()),
+                            ),
+                          )
                           .toList(),
                       onChanged: (v) => setS(() => hostelId = v),
                     ),
@@ -1214,17 +1915,30 @@ class _StaffHomeState extends State<StaffHome> {
                   ],
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Week Start Date (YYYY-MM-DD)', style: TextStyle(fontSize: 12)),
-                    subtitle: Text(weekStart, style: const TextStyle(fontWeight: FontWeight.bold)),
-                    trailing: const Icon(Icons.calendar_today_outlined, size: 18),
+                    title: const Text(
+                      'Week Start Date (YYYY-MM-DD)',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    subtitle: Text(
+                      weekStart,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    trailing: const Icon(
+                      Icons.calendar_today_outlined,
+                      size: 18,
+                    ),
                     onTap: () async {
                       final picked = await showDatePicker(
                         context: ctx,
-                        initialDate: DateTime.tryParse(weekStart) ?? DateTime.now(),
-                        firstDate: DateTime.now().subtract(const Duration(days: 60)),
+                        initialDate:
+                            DateTime.tryParse(weekStart) ?? DateTime.now(),
+                        firstDate: DateTime.now().subtract(
+                          const Duration(days: 60),
+                        ),
                         lastDate: DateTime.now().add(const Duration(days: 120)),
                       );
-                      if (picked != null) setS(() => weekStart = _formatDateYmd(picked));
+                      if (picked != null)
+                        setS(() => weekStart = _formatDateYmd(picked));
                     },
                   ),
                   const Divider(),
@@ -1234,13 +1948,41 @@ class _StaffHomeState extends State<StaffHome> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(dayNames[i], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.indigo)),
+                          Text(
+                            dayNames[i],
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                              color: Colors.indigo,
+                            ),
+                          ),
                           const SizedBox(height: 4),
-                          TextField(controller: bCtrls[i], decoration: const InputDecoration(labelText: 'Breakfast', isDense: true, border: OutlineInputBorder())),
+                          TextField(
+                            controller: bCtrls[i],
+                            decoration: const InputDecoration(
+                              labelText: 'Breakfast',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
                           const SizedBox(height: 4),
-                          TextField(controller: lCtrls[i], decoration: const InputDecoration(labelText: 'Lunch', isDense: true, border: OutlineInputBorder())),
+                          TextField(
+                            controller: lCtrls[i],
+                            decoration: const InputDecoration(
+                              labelText: 'Lunch',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
                           const SizedBox(height: 4),
-                          TextField(controller: dCtrls[i], decoration: const InputDecoration(labelText: 'Dinner', isDense: true, border: OutlineInputBorder())),
+                          TextField(
+                            controller: dCtrls[i],
+                            decoration: const InputDecoration(
+                              labelText: 'Dinner',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
                         ],
                       ),
                     );
@@ -1250,8 +1992,14 @@ class _StaffHomeState extends State<StaffHome> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save Menu')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save Menu'),
+            ),
           ],
         ),
       ),
@@ -1259,7 +2007,9 @@ class _StaffHomeState extends State<StaffHome> {
     if (ok != true) return;
     if (hostelId == null || hostelId!.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select a hostel first.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select a hostel first.')),
+        );
       }
       return;
     }
@@ -1279,21 +2029,32 @@ class _StaffHomeState extends State<StaffHome> {
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Weekly menu saved!'), backgroundColor: Colors.green),
+          const SnackBar(
+            content: Text('Weekly menu saved!'),
+            backgroundColor: Colors.green,
+          ),
         );
       }
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
 
-  Future<void> _showBedActionMenu(Map<String, dynamic> bed, Map<String, dynamic> room) async {
+  Future<void> _showBedActionMenu(
+    Map<String, dynamic> bed,
+    Map<String, dynamic> room,
+  ) async {
     final bedId = bed['_id']?.toString() ?? '';
     final status = (bed['status'] ?? 'vacant').toString();
-    final residentId = (bed['currentResidentId'] is Map ? bed['currentResidentId']['_id'] : bed['currentResidentId'])?.toString();
+    final residentId =
+        (bed['currentResidentId'] is Map
+                ? bed['currentResidentId']['_id']
+                : bed['currentResidentId'])
+            ?.toString();
 
     await showDialog<void>(
       context: context,
@@ -1304,7 +2065,13 @@ class _StaffHomeState extends State<StaffHome> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Current Status: ${status.toUpperCase()}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+              Text(
+                'Current Status: ${status.toUpperCase()}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+              ),
               const SizedBox(height: 12),
             ],
           ),
@@ -1330,7 +2097,10 @@ class _StaffHomeState extends State<StaffHome> {
               child: const Text('Set Maintenance'),
             ),
           ],
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
         ],
       ),
     );
@@ -1341,12 +2111,15 @@ class _StaffHomeState extends State<StaffHome> {
       await ApiClient.patch('/beds/$bedId/status', {'status': 'maintenance'});
       Navigator.pop(ctx);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bed marked as maintenance.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bed marked as maintenance.')),
+        );
       }
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
@@ -1356,17 +2129,24 @@ class _StaffHomeState extends State<StaffHome> {
       await ApiClient.patch('/beds/$bedId/status', {'status': 'vacant'});
       Navigator.pop(ctx);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bed marked as vacant.')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Bed marked as vacant.')));
       }
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
 
-  Future<void> _transferResident(String bedId, String residentId, BuildContext ctx) async {
+  Future<void> _transferResident(
+    String bedId,
+    String residentId,
+    BuildContext ctx,
+  ) async {
     final targetBedCtrl = TextEditingController();
     final reasonCtrl = TextEditingController();
 
@@ -1380,20 +2160,32 @@ class _StaffHomeState extends State<StaffHome> {
             children: [
               TextField(
                 controller: targetBedCtrl,
-                decoration: const InputDecoration(labelText: 'Target Bed ID', border: OutlineInputBorder()),
+                decoration: const InputDecoration(
+                  labelText: 'Target Bed ID',
+                  border: OutlineInputBorder(),
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: reasonCtrl,
                 maxLines: 2,
-                decoration: const InputDecoration(labelText: 'Reason', border: OutlineInputBorder()),
+                decoration: const InputDecoration(
+                  labelText: 'Reason',
+                  border: OutlineInputBorder(),
+                ),
               ),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctxDialog, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctxDialog, true), child: const Text('Transfer')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctxDialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctxDialog, true),
+            child: const Text('Transfer'),
+          ),
         ],
       ),
     );
@@ -1408,12 +2200,15 @@ class _StaffHomeState extends State<StaffHome> {
       });
       Navigator.pop(ctx);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Resident transferred successfully.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Resident transferred successfully.')),
+        );
       }
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
@@ -1425,9 +2220,17 @@ class _StaffHomeState extends State<StaffHome> {
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
           child: Row(
             children: [
-              ChoiceChip(label: Text('Notices (${_notices.length})'), selected: _communityTab == 0, onSelected: (_) => setState(() => _communityTab = 0)),
+              ChoiceChip(
+                label: Text('Notices (${_notices.length})'),
+                selected: _communityTab == 0,
+                onSelected: (_) => setState(() => _communityTab = 0),
+              ),
               const SizedBox(width: 6),
-              ChoiceChip(label: const Text('Menu'), selected: _communityTab == 1, onSelected: (_) => setState(() => _communityTab = 1)),
+              ChoiceChip(
+                label: const Text('Menu'),
+                selected: _communityTab == 1,
+                onSelected: (_) => setState(() => _communityTab = 1),
+              ),
             ],
           ),
         ),
@@ -1452,16 +2255,32 @@ class _StaffHomeState extends State<StaffHome> {
         ),
         const SizedBox(height: 10),
         if (_notices.isEmpty)
-          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No notices published yet.')))
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('No notices published yet.'),
+            ),
+          )
         else
-          ..._notices.map((n) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  title: Text((n['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  subtitle: Text('${n['body'] ?? ''}\n${formatDateTime(n['createdAt'])}', style: const TextStyle(fontSize: 12)),
-                  isThreeLine: true,
+          ..._notices.map(
+            (n) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                title: Text(
+                  (n['title'] ?? '').toString(),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
                 ),
-              )),
+                subtitle: Text(
+                  '${n['body'] ?? ''}\n${formatDateTime(n['createdAt'])}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                isThreeLine: true,
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -1490,12 +2309,21 @@ class _StaffHomeState extends State<StaffHome> {
               OutlinedButton.icon(
                 onPressed: () => _showMenuEditorDialog(existing: _currentMenu),
                 icon: const Icon(Icons.edit_outlined, size: 15),
-                label: const Text('Edit Current', style: TextStyle(fontSize: 12)),
+                label: const Text(
+                  'Edit Current',
+                  style: TextStyle(fontSize: 12),
+                ),
               ),
               OutlinedButton.icon(
-                onPressed: () => _showMenuEditorDialog(existing: _currentMenu, copyToNextWeek: true),
+                onPressed: () => _showMenuEditorDialog(
+                  existing: _currentMenu,
+                  copyToNextWeek: true,
+                ),
                 icon: const Icon(Icons.copy_outlined, size: 15),
-                label: const Text('Copy to Next Week', style: TextStyle(fontSize: 12)),
+                label: const Text(
+                  'Copy to Next Week',
+                  style: TextStyle(fontSize: 12),
+                ),
               ),
             ],
           ],
@@ -1512,33 +2340,55 @@ class _StaffHomeState extends State<StaffHome> {
                   children: [
                     const Row(
                       children: [
-                        Icon(Icons.restaurant_menu_rounded, size: 17, color: Colors.indigo),
+                        Icon(
+                          Icons.restaurant_menu_rounded,
+                          size: 17,
+                          color: Colors.indigo,
+                        ),
                         SizedBox(width: 6),
-                        Text('Weekly Mess Menu', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                        Text(
+                          'Weekly Mess Menu',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
                       ],
                     ),
                     if (_currentMenu?['weekStart'] != null)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.indigo.shade50,
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Text('Week of ${_currentMenu!['weekStart']}',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.indigo)),
+                        child: Text(
+                          'Week of ${_currentMenu!['weekStart']}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.indigo,
+                          ),
+                        ),
                       ),
                   ],
                 ),
                 const SizedBox(height: 12),
                 if (_asList(_currentMenu?['days']).isEmpty)
-                  const Text('No menu published yet. Tap "Create Menu" above.',
-                      style: TextStyle(fontSize: 12, color: Colors.black54))
+                  const Text(
+                    'No menu published yet. Tap "Create Menu" above.',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                  )
                 else
                   ..._asList(_currentMenu?['days']).map((d) {
                     String mv(dynamic v) {
                       final s = (v ?? '').toString().trim();
                       return s.isEmpty ? '—' : s;
                     }
+
                     return Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       decoration: BoxDecoration(
@@ -1550,14 +2400,23 @@ class _StaffHomeState extends State<StaffHome> {
                         children: [
                           Container(
                             width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
                             decoration: BoxDecoration(
                               color: Colors.indigo.shade50,
-                              borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
+                              borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(9),
+                              ),
                             ),
                             child: Text(
                               (d['day'] ?? '').toString(),
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.indigo),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                                color: Colors.indigo,
+                              ),
                             ),
                           ),
                           Padding(
@@ -1565,9 +2424,18 @@ class _StaffHomeState extends State<StaffHome> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Breakfast: ${mv(d['breakfast'])}', style: const TextStyle(fontSize: 12)),
-                                Text('Lunch: ${mv(d['lunch'])}', style: const TextStyle(fontSize: 12)),
-                                Text('Dinner: ${mv(d['dinner'])}', style: const TextStyle(fontSize: 12)),
+                                Text(
+                                  'Breakfast: ${mv(d['breakfast'])}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                Text(
+                                  'Lunch: ${mv(d['lunch'])}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                Text(
+                                  'Dinner: ${mv(d['dinner'])}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
                               ],
                             ),
                           ),
@@ -1590,7 +2458,13 @@ class _StaffHomeState extends State<StaffHome> {
                   children: [
                     Icon(Icons.people_outline, size: 17, color: Colors.indigo),
                     SizedBox(width: 6),
-                    Text('Mess Summary', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                    Text(
+                      'Mess Summary',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -1600,22 +2474,61 @@ class _StaffHomeState extends State<StaffHome> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Expected', style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                        Text('${expected['all'] ?? 0}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.green)),
+                        Text(
+                          'Expected',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.black54,
+                          ),
+                        ),
+                        Text(
+                          '${expected['all'] ?? 0}',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.green,
+                          ),
+                        ),
                       ],
                     ),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Opted Out', style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                        Text('${optOuts['all'] ?? 0}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.red)),
+                        Text(
+                          'Opted Out',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.black54,
+                          ),
+                        ),
+                        Text(
+                          '${optOuts['all'] ?? 0}',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.red,
+                          ),
+                        ),
                       ],
                     ),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Total Eligible', style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                        Text('$eligible', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.indigo)),
+                        Text(
+                          'Total Eligible',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.black54,
+                          ),
+                        ),
+                        Text(
+                          '$eligible',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.indigo,
+                          ),
+                        ),
                       ],
                     ),
                   ],
@@ -1638,14 +2551,27 @@ class _StaffHomeState extends State<StaffHome> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Title *')),
+            TextField(
+              controller: titleCtrl,
+              decoration: const InputDecoration(labelText: 'Title *'),
+            ),
             const SizedBox(height: 10),
-            TextField(controller: bodyCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Message *')),
+            TextField(
+              controller: bodyCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'Message *'),
+            ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Publish')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Publish'),
+          ),
         ],
       ),
     );
@@ -1658,12 +2584,14 @@ class _StaffHomeState extends State<StaffHome> {
         'audienceType': 'hostel',
       });
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Notice published.')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Notice published.')));
       }
       await _loadAll();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }

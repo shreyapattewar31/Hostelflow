@@ -59,6 +59,7 @@ class _StaffHomeState extends State<StaffHome> {
       (raw as List<dynamic>? ?? []).whereType<Map<String, dynamic>>().toList();
 
   bool _expandMealAttendance = false;
+  bool _expandMealOptOut = false;
 
   @override
   void initState() {
@@ -86,6 +87,169 @@ class _StaffHomeState extends State<StaffHome> {
       final res = await ApiClient.get('/menu/summary?${params.join('&')}');
       if (mounted) setState(() => _mealSummary = res);
     } catch (_) {}
+  }
+
+  Future<void> _manageMealOptOut(Map<String, dynamic> resident) async {
+    final residentId = resident['_id']?.toString();
+    final name = resident['name']?.toString() ?? 'Unknown';
+    if (residentId == null) return;
+
+    DateTime selectedDate = _summaryDate;
+    List<String> selectedMeals = [];
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Meal Opt-Out · $name'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Select Date',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: () async {
+                    final pickedDate = await showDatePicker(
+                      context: ctx,
+                      initialDate: selectedDate,
+                      firstDate: DateTime.now(),
+                      lastDate: DateTime.now().add(const Duration(days: 90)),
+                    );
+                    if (pickedDate != null) {
+                      setLocal(() => selectedDate = pickedDate);
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey.shade300),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${selectedDate.day}/${selectedDate.month}/${selectedDate.year}',
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                        const Icon(Icons.calendar_today, size: 18),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Select Meals to Opt-Out',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  title: const Text('Breakfast'),
+                  value: selectedMeals.contains('breakfast'),
+                  onChanged: (v) {
+                    setLocal(() {
+                      if (v == true) {
+                        selectedMeals.add('breakfast');
+                      } else {
+                        selectedMeals.remove('breakfast');
+                      }
+                    });
+                  },
+                  dense: true,
+                ),
+                CheckboxListTile(
+                  title: const Text('Lunch'),
+                  value: selectedMeals.contains('lunch'),
+                  onChanged: (v) {
+                    setLocal(() {
+                      if (v == true) {
+                        selectedMeals.add('lunch');
+                      } else {
+                        selectedMeals.remove('lunch');
+                      }
+                    });
+                  },
+                  dense: true,
+                ),
+                CheckboxListTile(
+                  title: const Text('Dinner'),
+                  value: selectedMeals.contains('dinner'),
+                  onChanged: (v) {
+                    setLocal(() {
+                      if (v == true) {
+                        selectedMeals.add('dinner');
+                      } else {
+                        selectedMeals.remove('dinner');
+                      }
+                    });
+                  },
+                  dense: true,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true || selectedMeals.isEmpty) return;
+
+    try {
+      for (final meal in selectedMeals) {
+        await ApiClient.post('/menu/opt-out', {
+          'hostelId': _selectedHostelId,
+          'residentId': residentId,
+          'date': '${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}',
+          'meal': meal,
+        });
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${selectedMeals.join(", ")} opted out for $name')),
+      );
+      await _loadMealSummary();
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: ${e.toString()}')),
+      );
+    }
+  }
+
+  Future<void> _removeMealOptOut(Map<String, dynamic> resident, String meal, String date) async {
+    final residentId = resident['_id']?.toString();
+    final name = resident['name']?.toString() ?? 'Unknown';
+    if (residentId == null) return;
+
+    try {
+      await ApiClient.delete('/menu/opt-out', {
+        'hostelId': _selectedHostelId,
+        'residentId': residentId,
+        'date': date,
+        'meal': meal,
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$meal opt-out removed for $name')),
+      );
+      await _loadMealSummary();
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: ${e.toString()}')),
+      );
+    }
   }
 
   Future<void> _loadAll() async {
@@ -2906,6 +3070,130 @@ class _StaffHomeState extends State<StaffHome> {
                                   ),
                                 );
                               }).toList(),
+                            ),
+                            const SizedBox(height: 8),
+                            if (_isWarden)
+                              OutlinedButton.icon(
+                                onPressed: () => _manageMealOptOut(resident),
+                                icon: const Icon(Icons.edit, size: 16),
+                                label: const Text('Manage Opt-Out'),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  onTap: () => setState(() => _expandMealOptOut = !_expandMealOptOut),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(Icons.no_meals_outlined, size: 17, color: Colors.orange),
+                          SizedBox(width: 6),
+                          Text(
+                            'Meal Opt-Out Management',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Icon(
+                        _expandMealOptOut ? Icons.expand_less : Icons.expand_more,
+                        color: Colors.orange,
+                      ),
+                    ],
+                  ),
+                ),
+                if (_expandMealOptOut) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.shade50,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      'Cutoff Time: 8:00 PM evening prior\n\nResident can opt-out before cutoff time for next day meals.',
+                      style: TextStyle(fontSize: 11, color: Colors.orange),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (messResidents.isEmpty)
+                    const Text(
+                      'No residents data available.',
+                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                    )
+                  else
+                    ...messResidents.map((resident) {
+                      final name = resident['name']?.toString() ?? 'Unknown';
+                      final room = resident['room']?.toString() ?? '—';
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.orange.shade200),
+                          borderRadius: BorderRadius.circular(8),
+                          color: Colors.orange.shade50,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Room: $room',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.black54,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed: () => _manageMealOptOut(resident),
+                                icon: const Icon(Icons.add, size: 18),
+                                label: const Text('Create Opt-Out'),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.orange,
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
                             ),
                           ],
                         ),

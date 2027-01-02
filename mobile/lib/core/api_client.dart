@@ -85,7 +85,8 @@ class ApiClient {
   static Future<Map<String, dynamic>> patch(String path, [Map<String, dynamic>? body]) =>
       _request('PATCH', path, body: body);
 
-  static Future<Map<String, dynamic>> delete(String path) => _request('DELETE', path);
+  static Future<Map<String, dynamic>> delete(String path, [Map<String, dynamic>? body]) =>
+      _request('DELETE', path, body: body);
 
   static Future<Map<String, dynamic>> _request(
     String method,

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../core/api_client.dart';
 import '../core/app_theme.dart';
 import '../core/models.dart';
@@ -33,13 +34,22 @@ class _ResidentHomeState extends State<ResidentHome> {
   List<Map<String, dynamic>> _optOuts = [];
   int _cutoffHour = 20;
   late String _optOutDateStr;
+  late Razorpay _razorpay;
 
   @override
   void initState() {
     super.initState();
     final tomorrow = DateTime.now().add(const Duration(days: 1));
     _optOutDateStr = '${tomorrow.year}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}';
+    _initRazorpay();
     _loadAll();
+  }
+
+  void _initRazorpay() {
+    _razorpay = Razorpay();
+    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
+    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
+    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
   }
 
   String? get _hostelId {
@@ -511,6 +521,122 @@ class _ResidentHomeState extends State<ResidentHome> {
     }
   }
 
+  Future<void> _payInvoice(Map<String, dynamic> invoice) async {
+    try {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Opening Razorpay Checkout...')),
+        );
+      }
+
+      // Step 1: Create payment order via backend with invoiceId
+      final orderRes = await ApiClient.post('/payments/create-order', {
+        'invoiceId': invoice['_id'].toString(),
+      });
+
+      final orderId = (orderRes['orderId'] ?? orderRes['razorpayOrderId'] ?? '').toString();
+      final amountPaise = (orderRes['amountPaise'] as num?)?.toInt() ?? 0;
+      final keyId = (orderRes['keyId'] ?? '').toString();
+      final description = (orderRes['description'] ?? '').toString();
+      final prefill = orderRes['prefill'] as Map<String, dynamic>? ?? {};
+
+      if (orderId.isEmpty || keyId.isEmpty || amountPaise <= 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Failed to create payment order.')),
+          );
+        }
+        return;
+      }
+
+      // Step 2: Launch Razorpay checkout with order details from backend
+      final options = {
+        'key': keyId,
+        'order_id': orderId,
+        'amount': amountPaise,
+        'currency': 'INR',
+        'name': widget.session.org?.name ?? 'Hostel',
+        'description': description,
+        'prefill': {
+          'contact': prefill['contact'] ?? _profile?['phone'] ?? '',
+          'email': prefill['email'] ?? _profile?['email'] ?? '',
+          'name': prefill['name'] ?? _profile?['name'] ?? '',
+        },
+        'theme': {'color': '#4F46E5'},
+      };
+
+      _razorpay.open(options);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error initiating payment: $e')),
+        );
+      }
+    }
+  }
+
+  void _handlePaymentSuccess(PaymentSuccessResponse response) async {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Verifying payment signature with server...')),
+      );
+    }
+    
+    try {
+      // Step 3: Verify payment with server
+      final verifyRes = await ApiClient.post('/payments/verify', {
+        'razorpay_order_id': response.orderId,
+        'razorpay_payment_id': response.paymentId,
+        'razorpay_signature': response.signature,
+      });
+
+      final receiptNumber = (verifyRes['receiptNumber'] ?? '').toString();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Payment verified! Receipt $receiptNumber issued.'),
+            backgroundColor: HfColors.success,
+          ),
+        );
+      }
+      _loadAll();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Payment verification failed: $e'),
+            backgroundColor: HfColors.danger,
+          ),
+        );
+      }
+    }
+  }
+
+  void _handlePaymentError(PaymentFailureResponse response) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Payment failed. No balance was updated.'),
+          backgroundColor: HfColors.danger,
+        ),
+      );
+    }
+  }
+
+  void _handleExternalWallet(ExternalWalletResponse response) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('External wallet selected: ${response.walletName}')),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    super.dispose();
+    _razorpay.clear();
+  }
+
   Future<void> _viewReceipt(String paymentId) async {
     try {
       final data = await ApiClient.get('/payments/$paymentId/receipt');
@@ -925,6 +1051,19 @@ class _ResidentHomeState extends State<ResidentHome> {
                         fg: status == 'paid' ? HfColors.success : isReversed ? HfColors.textMuted : HfColors.warning,
                         bg: status == 'paid' ? HfColors.successBg : isReversed ? const Color(0xFFF1F5F9) : HfColors.warningBg,
                       ),
+                      const SizedBox(height: 8),
+                      isReversed
+                          ? const SizedBox.shrink()
+                          : due > 0
+                              ? FilledButton(
+                                  onPressed: () => _payInvoice(inv),
+                                  style: FilledButton.styleFrom(backgroundColor: HfColors.primary),
+                                  child: Text(
+                                    'Pay ${formatINR(due)}',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
                         onPressed: () => _downloadInvoicePdf(inv),

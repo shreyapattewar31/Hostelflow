@@ -624,6 +624,58 @@ router.patch(
   })
 );
 
+/* BED-3: Delete room (Owner only — all beds must be vacant/maintenance) */
+router.delete(
+  "/rooms/:id",
+  requireRoles("owner"),
+  asyncHandler(async (req, res) => {
+    const filter = getOrgFilter(req);
+    const roomId = String(req.params.id);
+
+    if (!Types.ObjectId.isValid(roomId)) {
+      res.status(400).json({ error: "Invalid room id" });
+      return;
+    }
+
+    const room = await Room.findOne({ _id: new Types.ObjectId(roomId), ...filter });
+    if (!room) {
+      res.status(404).json({ error: "Room not found" });
+      return;
+    }
+
+    // Check if all beds are vacant or maintenance (no occupied/on_notice/reserved)
+    const occupiedBeds = await Bed.countDocuments({
+      roomId: room._id,
+      status: { $in: ["occupied", "on_notice", "reserved"] },
+    });
+
+    if (occupiedBeds > 0) {
+      res.status(409).json({
+        error: `Cannot delete room with occupied/reserved/on-notice beds (${occupiedBeds} found). Move or checkout residents first.`,
+      });
+      return;
+    }
+
+    // Delete all beds in the room
+    await Bed.deleteMany({ roomId: room._id });
+
+    // Delete the room
+    await Room.findByIdAndDelete(room._id);
+
+    await logAudit({
+      orgId: req.auth!.orgId,
+      userId: req.auth!.userId,
+      userName: req.auth!.name,
+      action: "ROOM_DELETED",
+      entity: "room",
+      entityId: room._id.toString(),
+      before: { number: room.number, floor: room.floor, sharing: room.sharing },
+    });
+
+    res.json({ message: "Room and all vacant/maintenance beds deleted successfully" });
+  })
+);
+
 /* Update bed status (e.g., toggle maintenance) */
 router.patch(
   "/beds/:id/status",

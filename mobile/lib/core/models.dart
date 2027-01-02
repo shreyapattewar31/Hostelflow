@@ -270,7 +270,7 @@ class BedLimitInfo {
 
 class RoomCreationForm {
   final int floor;
-  final int number;
+  final String number;
   final int sharing;
   final num baseRentPaise;
   final bool hasAc;

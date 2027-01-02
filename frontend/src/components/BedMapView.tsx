@@ -146,6 +146,22 @@ export function BedMapView({ hostelId, canEdit, isOwner = true }: { hostelId: st
     }
   };
 
+  const handleDeleteRoom = async (room: RoomItem) => {
+    if (!confirm(`Delete Room ${room.number}? This will delete all beds in this room.`)) return;
+    try {
+      await apiFetch(`/rooms/${room._id}`, {
+        method: "DELETE",
+      });
+      setShowEditRoom(false);
+      setEditingRoom(null);
+      setMessage("Room deleted successfully!");
+      notifyBedCountChanged();
+      loadMap();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Failed to delete room");
+    }
+  };
+
   const handleToggleMaintenance = async (bed: BedItem) => {
     const next = bed.status === "maintenance" ? "vacant" : "maintenance";
     try {
@@ -461,6 +477,17 @@ export function BedMapView({ hostelId, canEdit, isOwner = true }: { hostelId: st
               </label>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowEditRoom(false)} className="px-4 py-2 text-sm border rounded-lg">Cancel</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (editingRoom && confirm(`Delete Room ${editingRoom.number}? This will delete all beds in this room.`)) {
+                      handleDeleteRoom(editingRoom);
+                    }
+                  }}
+                  className="px-4 py-2 text-sm bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-medium"
+                >
+                  Delete Room
+                </button>
                 <button type="submit" className="px-4 py-2 text-sm bg-indigo-600 text-white rounded-lg font-medium">Update Room</button>
               </div>
             </form>

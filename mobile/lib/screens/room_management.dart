@@ -123,7 +123,7 @@ class _RoomManagementScreenState extends State<RoomManagementScreen> {
   Future<void> _createRoom() async {
     final form = RoomCreationForm(
       floor: 1,
-      number: 1,
+      number: '1',
       sharing: 1,
       baseRentPaise: 50000, // 500 INR
       hasAc: false,
@@ -210,6 +210,48 @@ class _RoomManagementScreenState extends State<RoomManagementScreen> {
         },
       ),
     );
+  }
+
+  Future<void> _deleteRoom(RoomModel room) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Room'),
+        content: Text(
+          'Are you sure you want to delete Room ${room.number}?\n\n'
+          'This will delete all beds in this room. Occupied beds cannot be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await ApiClient.delete('/rooms/${room.id}');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Room deleted successfully')),
+        );
+        await _loadRooms();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _addBedsToRoom(RoomModel room) async {
@@ -495,6 +537,14 @@ class _RoomManagementScreenState extends State<RoomManagementScreen> {
                                                 icon: const Icon(Icons.build, size: 18),
                                                 label: const Text('Maintenance'),
                                               ),
+                                            OutlinedButton.icon(
+                                              onPressed: () => _deleteRoom(room),
+                                              icon: const Icon(Icons.delete, size: 18),
+                                              label: const Text('Delete'),
+                                              style: OutlinedButton.styleFrom(
+                                                foregroundColor: Colors.red,
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ],
@@ -545,7 +595,7 @@ class _RoomCreationDialog extends StatefulWidget {
 
 class _RoomCreationDialogState extends State<_RoomCreationDialog> {
   late int _floor;
-  late int _number;
+  late String _number;
   late int _sharing;
   late num _baseRent;
   late bool _hasAc;
@@ -557,7 +607,7 @@ class _RoomCreationDialogState extends State<_RoomCreationDialog> {
   void initState() {
     super.initState();
     _floor = widget.form.floor;
-    _number = widget.form.number;
+    _number = widget.form.number.toString();
     _sharing = widget.form.sharing;
     _baseRent = widget.form.baseRentPaise / 100;
     _hasAc = widget.form.hasAc;
@@ -601,8 +651,8 @@ class _RoomCreationDialogState extends State<_RoomCreationDialog> {
                       TextField(
                         keyboardType: TextInputType.number,
                         decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                        onChanged: (v) => _number = int.tryParse(v) ?? 1,
-                        controller: TextEditingController(text: _number.toString()),
+                        onChanged: (v) => _number = v,
+                        controller: TextEditingController(text: _number),
                       ),
                     ],
                   ),
@@ -694,7 +744,7 @@ class _RoomCreationDialogState extends State<_RoomCreationDialog> {
 
 class _RoomEditDialog extends StatefulWidget {
   final RoomModel room;
-  final Future<void> Function(int floor, int number, num rent, bool hasAc, List<String> amenities)
+  final Future<void> Function(int floor, String number, num rent, bool hasAc, List<String> amenities)
       onSubmit;
 
   const _RoomEditDialog({
@@ -708,7 +758,7 @@ class _RoomEditDialog extends StatefulWidget {
 
 class _RoomEditDialogState extends State<_RoomEditDialog> {
   late int _floor;
-  late int _number;
+  late String _number;
   late num _baseRent;
   late bool _hasAc;
   late List<String> _amenities;
@@ -718,7 +768,7 @@ class _RoomEditDialogState extends State<_RoomEditDialog> {
   void initState() {
     super.initState();
     _floor = widget.room.floor;
-    _number = widget.room.number;
+    _number = widget.room.number.toString();
     _baseRent = widget.room.baseRentPaise / 100;
     _hasAc = widget.room.hasAc;
     _amenities = [...widget.room.amenities];
@@ -742,8 +792,8 @@ class _RoomEditDialogState extends State<_RoomEditDialog> {
             TextField(
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(labelText: 'Room Number', border: OutlineInputBorder()),
-              onChanged: (v) => _number = int.tryParse(v) ?? 1,
-              controller: TextEditingController(text: _number.toString()),
+              onChanged: (v) => _number = v,
+              controller: TextEditingController(text: _number),
             ),
             const SizedBox(height: 10),
             TextField(

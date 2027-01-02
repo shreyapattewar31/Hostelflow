@@ -108,60 +108,13 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
       _showMessage('Please select a specific hostel');
       return;
     }
-    
-    // Get the API base URL from environment or session
-    final apiBase = ApiClient.apiBase;
-    final webBase = apiBase.replaceAll('/api', ''); // Convert API URL to web URL
-    final link = '$webBase/enquiry/${widget.selectedHostelId}';
-    
-    // Show dialog with options to copy or share
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Share Enquiry Form'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.indigo.shade50,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.indigo.shade200),
-              ),
-              child: SelectableText(
-                link,
-                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Share this link with prospective residents to collect enquiries',
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-          FilledButton.icon(
-            onPressed: () async {
-              try {
-                await Clipboard.setData(ClipboardData(text: link));
-                Navigator.pop(ctx);
-                _showMessage('Link copied to clipboard');
-              } catch (e) {
-                _showMessage('Failed to copy link');
-              }
-            },
-            icon: const Icon(Icons.copy, size: 16),
-            label: const Text('Copy'),
-          ),
-        ],
-      ),
-    );
+    final link = 'https://hostelflow.app/enquiry/${widget.selectedHostelId}';
+    try {
+      await Clipboard.setData(ClipboardData(text: link));
+      _showMessage('Link copied to clipboard: $link');
+    } catch (e) {
+      _showMessage('Failed to copy link');
+    }
   }
 
   void _showMessage(String msg) {
@@ -191,106 +144,72 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
           title: const Text('Add Walk-in Enquiry'),
-          contentPadding: const EdgeInsets.all(16),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Enquiry Details',
-                  style: Theme.of(ctx).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 12),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Full Name *',
-                    hintText: 'Enter resident name',
-                    prefixIcon: Icon(Icons.person, size: 18),
+                    labelText: 'Name *',
                     border: OutlineInputBorder(),
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 TextField(
                   controller: phoneCtrl,
                   keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(
                     labelText: 'Mobile Number *',
-                    hintText: '98xxxxxxxx',
-                    prefixIcon: Icon(Icons.phone, size: 18),
                     border: OutlineInputBorder(),
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 TextField(
                   controller: emailCtrl,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
-                    labelText: 'Email (Optional)',
-                    hintText: 'name@email.com',
-                    prefixIcon: Icon(Icons.email, size: 18),
+                    labelText: 'Email',
                     border: OutlineInputBorder(),
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  'Preferences',
-                  style: Theme.of(ctx).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: sharing,
                   decoration: const InputDecoration(
                     labelText: 'Preferred Sharing',
-                    prefixIcon: Icon(Icons.bed, size: 18),
                     border: OutlineInputBorder(),
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
                   items: const [
-                    DropdownMenuItem(value: '1', child: Text('Single (1 Bed)')),
+                    DropdownMenuItem(value: '1', child: Text('Single')),
                     DropdownMenuItem(value: '2', child: Text('2-Sharing')),
                     DropdownMenuItem(value: '3', child: Text('3-Sharing')),
                     DropdownMenuItem(value: '4', child: Text('4-Sharing')),
                   ],
                   onChanged: (v) => setLocal(() => sharing = v ?? '2'),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 TextField(
                   controller: budgetCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: 'Monthly Budget (Optional) ₹',
-                    hintText: '5000 - 15000',
-                    prefixIcon: Icon(Icons.currency_rupee, size: 18),
+                    labelText: 'Monthly Budget (optional)',
                     border: OutlineInputBorder(),
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  'Additional Info',
-                  style: Theme.of(ctx).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 TextField(
                   controller: notesCtrl,
                   maxLines: 3,
                   decoration: const InputDecoration(
-                    labelText: 'Message / Move-in Date',
-                    hintText: 'e.g., Looking for immediate move-in, available after 15th Jan',
-                    prefixIcon: Icon(Icons.note, size: 18),
+                    labelText: 'Message/Move-in Date',
                     border: OutlineInputBorder(),
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
                 ),
               ],
@@ -301,10 +220,9 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Cancel'),
             ),
-            FilledButton.icon(
+            FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('Add Enquiry'),
+              child: const Text('Add Enquiry'),
             ),
           ],
         ),
@@ -322,11 +240,6 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
       return;
     }
 
-    if (phone.length < 10) {
-      _showMessage('Please enter a valid phone number');
-      return;
-    }
-
     try {
       await ApiClient.post('/enquiries', {
         'hostelId': widget.selectedHostelId,
@@ -340,7 +253,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
             : null,
         'notes': notesCtrl.text.trim().isNotEmpty ? notesCtrl.text.trim() : null,
       });
-      _showMessage('✓ Walk-in enquiry added successfully');
+      _showMessage('Walk-in enquiry added successfully');
       await _load();
     } catch (e) {
       _showMessage('Failed to add enquiry: ${e.toString()}');

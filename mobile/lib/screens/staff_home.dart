@@ -14,6 +14,7 @@ import 'invoice_detail_dialog.dart';
 import 'resident_detail_dialog.dart';
 import 'leave_detail_dialog.dart';
 import 'complaint_detail_dialog.dart';
+import 'residents_and_leads.dart';
 
 class StaffHome extends StatefulWidget {
   final SessionData session;
@@ -342,7 +343,11 @@ class _StaffHomeState extends State<StaffHome> {
       _buildBedMap(),
       if (!_isAccountant) _buildOperations(),
       if (_canBill) _buildBilling(),
-      _buildResidents(),
+      ResidentsAndLeads(
+        session: widget.session,
+        selectedHostelId: _selectedHostelId,
+        onRefresh: _loadAll,
+      ),
       if (!_isAccountant) _buildNotices(),
     ];
     final destinations = [

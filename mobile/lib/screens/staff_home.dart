@@ -350,7 +350,7 @@ class _StaffHomeState extends State<StaffHome> {
         label: 'Beds',
       ),
       if (!_isAccountant)
-        const NavigationDestination(icon: Icon(Icons.checklist), label: 'Ops'),
+        const NavigationDestination(icon: Icon(Icons.checklist), label: 'Ops & Gate'),
       if (_canBill)
         const NavigationDestination(
           icon: Icon(Icons.receipt_long_outlined),

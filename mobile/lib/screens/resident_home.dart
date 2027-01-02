@@ -8,6 +8,7 @@ import '../core/api_client.dart';
 import '../core/app_theme.dart';
 import '../core/models.dart';
 import '../services/pdf_service.dart';
+import 'enquiry_form_dialog.dart';
 
 class ResidentHome extends StatefulWidget {
   final SessionData session;
@@ -30,6 +31,8 @@ class _ResidentHomeState extends State<ResidentHome> {
   List<Map<String, dynamic>> _complaints = [];
   List<Map<String, dynamic>> _leaves = [];
   List<Map<String, dynamic>> _notices = [];
+  List<Map<String, dynamic>> _enquiries = [];
+  Map<String, dynamic>? _hostelInfo;
   Map<String, dynamic>? _menu;
   List<Map<String, dynamic>> _optOuts = [];
   int _cutoffHour = 20;
@@ -76,6 +79,7 @@ class _ResidentHomeState extends State<ResidentHome> {
         ApiClient.get('/complaints'),
         ApiClient.get('/leaves'),
         ApiClient.get('/notices'),
+        ApiClient.get('/enquiries'),
       ]);
       final residents = _asList(results[0]['residents']);
       final profile = residents.isNotEmpty ? residents.first : null;
@@ -84,6 +88,7 @@ class _ResidentHomeState extends State<ResidentHome> {
           : profile?['hostelId']?.toString();
 
       Map<String, dynamic>? menu;
+      Map<String, dynamic>? hostelInfo;
       List<Map<String, dynamic>> optOuts = [];
       int cutoffHour = 20;
       if (hostelId != null && hostelId.isNotEmpty) {
@@ -92,6 +97,10 @@ class _ResidentHomeState extends State<ResidentHome> {
           menu = mRes['menu'] is Map<String, dynamic> ? mRes['menu'] as Map<String, dynamic> : null;
           optOuts = _asList(mRes['optOuts']);
           cutoffHour = (mRes['cutoffHour'] as num?)?.toInt() ?? 20;
+          
+          // Fetch hostel info for enquiry form
+          final hRes = await ApiClient.get('/public/hostels/$hostelId');
+          hostelInfo = hRes;
         } catch (_) {}
       }
 
@@ -103,7 +112,9 @@ class _ResidentHomeState extends State<ResidentHome> {
         _complaints = _asList(results[3]['complaints']);
         _leaves = _asList(results[4]['leaves']);
         _notices = _asList(results[5]['notices']);
+        _enquiries = _asList(results[6]['enquiries']);
         _menu = menu;
+        _hostelInfo = hostelInfo;
         _optOuts = optOuts;
         _cutoffHour = cutoffHour;
       });
@@ -413,6 +424,7 @@ class _ResidentHomeState extends State<ResidentHome> {
       _buildBilling(),
       _buildComplaints(),
       _buildLeaves(),
+      _buildEnquiries(),
       _buildCommunity(),
     ];
 
@@ -452,7 +464,13 @@ class _ResidentHomeState extends State<ResidentHome> {
                   icon: const Icon(Icons.add),
                   label: const Text('Leave'),
                 )
-              : null,
+              : _tab == 4
+                  ? FloatingActionButton.extended(
+                      onPressed: _showEnquiryForm,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Enquiry'),
+                    )
+                  : null,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
@@ -461,6 +479,7 @@ class _ResidentHomeState extends State<ResidentHome> {
           NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Rent'),
           NavigationDestination(icon: Icon(Icons.report_problem_outlined), label: 'Raise Complaints'),
           NavigationDestination(icon: Icon(Icons.event_note), label: 'Leave'),
+          NavigationDestination(icon: Icon(Icons.info_outlined), label: 'Enquiries'),
           NavigationDestination(icon: Icon(Icons.campaign_outlined), label: 'Notices & Menu'),
         ],
       ),
@@ -1463,6 +1482,188 @@ class _ResidentHomeState extends State<ResidentHome> {
           );
         }),
       ],
+    );
+  }
+
+  Widget _buildEnquiries() {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.lightbulb_outline, size: 18, color: Colors.indigo),
+                    SizedBox(width: 8),
+                    Text(
+                      'About Enquiries',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Share hostel information with prospective residents via shareable inquiry links or add walk-in inquiries directly.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (_enquiries.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Center(
+                child: Text(
+                  'No enquiries yet. Tap + to add one.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+              ),
+            ),
+          )
+        else
+          ..._enquiries.map((enq) {
+            final name = enq['name']?.toString() ?? 'Unknown';
+            final phone = enq['phone']?.toString() ?? '—';
+            final source = enq['source']?.toString() ?? 'walk_in';
+            final status = enq['status']?.toString() ?? 'new';
+            final preferredSharing = enq['preferredSharing'] ?? 0;
+            final budgetRupees = ((enq['budgetPaise'] as num?) ?? 0) / 100;
+            final notes = enq['notes']?.toString() ?? '';
+
+            final statusColor = {
+                  'new': Colors.blue,
+                  'contacted': Colors.orange,
+                  'waitlisted': Colors.purple,
+                  'offered': Colors.green,
+                  'booked': Colors.indigo,
+                  'converted': Colors.green,
+                  'lost': Colors.red,
+                }[status] ??
+                Colors.grey;
+
+            return Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                phone,
+                                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: statusColor.withOpacity(0.1),
+                            border: Border.all(color: statusColor),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            status.replaceFirst(status[0], status[0].toUpperCase()),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 6,
+                      children: [
+                        if (source.isNotEmpty)
+                          _enquiryBadge('Source', source),
+                        if (preferredSharing > 0)
+                          _enquiryBadge('Sharing', '$preferredSharing-sharing'),
+                        if (budgetRupees > 0)
+                          _enquiryBadge('Budget', '₹${budgetRupees.toStringAsFixed(0)}'),
+                      ],
+                    ),
+                    if (notes.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Notes: $notes',
+                        style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _enquiryBadge(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.indigo.shade50,
+        border: Border.all(color: Colors.indigo.shade200),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$label: ',
+            style: TextStyle(fontSize: 11, color: Colors.indigo.shade700, fontWeight: FontWeight.w600),
+          ),
+          Text(
+            value,
+            style: TextStyle(fontSize: 11, color: Colors.indigo.shade600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showEnquiryForm() async {
+    if (_hostelId == null || _hostelInfo == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Hostel information not available')),
+      );
+      return;
+    }
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => EnquiryFormDialog(
+        hostelId: _hostelId!,
+        hostelName: _hostelInfo?['hostel']?['name']?.toString() ?? 'Hostel',
+        hostelAddress: _hostelInfo?['hostel']?['address']?.toString() ?? '',
+        vacantBeds: (_hostelInfo?['vacantBeds'] as num?)?.toInt() ?? 0,
+        onSuccess: _loadAll,
+      ),
     );
   }
 

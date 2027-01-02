@@ -29,6 +29,8 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
   List<Map<String, dynamic>> _residents = [];
   List<Map<String, dynamic>> _enquiries = [];
   List<Map<String, dynamic>> _vacantBeds = [];
+  List<Map<String, dynamic>> _hostels = [];
+  String? _activeHostelId;
 
   bool get _isWarden => widget.session.user.role == 'warden';
   bool get _canEdit =>
@@ -36,8 +38,8 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
       widget.session.user.role == 'owner';
 
   String get _hostelQuery =>
-      widget.selectedHostelId != null && widget.selectedHostelId!.isNotEmpty
-          ? '?hostelId=${widget.selectedHostelId}'
+      _activeHostelId != null && _activeHostelId!.isNotEmpty
+          ? '?hostelId=${_activeHostelId}'
           : '';
 
   List<Map<String, dynamic>> _asList(dynamic raw) =>
@@ -47,6 +49,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _activeHostelId = widget.selectedHostelId;
     _load();
   }
 
@@ -62,6 +65,15 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
       _error = null;
     });
     try {
+      // Load hostels for warden to auto-select if only one assigned
+      final hostelsRes = await ApiClient.get('/hostels');
+      final hostels = _asList(hostelsRes['hostels']);
+
+      // Auto-select single hostel if no hostel selected yet and only one available
+      if (_activeHostelId == null && hostels.length == 1) {
+        _activeHostelId = hostels[0]['_id']?.toString();
+      }
+
       final residentsRes = await ApiClient.get('/residents$_hostelQuery');
       final enquiriesRes = await ApiClient.get('/enquiries$_hostelQuery');
       final bedMapRes = await ApiClient.get('/bed-map$_hostelQuery');
@@ -87,6 +99,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
 
       if (mounted) {
         setState(() {
+          _hostels = hostels;
           _residents = residents;
           _enquiries = enquiries;
           _vacantBeds = vacantBeds;
@@ -104,17 +117,61 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
   }
 
   Future<void> _shareEnquiryLink() async {
-    if (widget.selectedHostelId == null || widget.selectedHostelId!.isEmpty) {
+    if (_activeHostelId == null || _activeHostelId!.isEmpty) {
       _showMessage('Please select a specific hostel');
       return;
     }
-    final link = 'https://hostelflow.app/enquiry/${widget.selectedHostelId}';
-    try {
-      await Clipboard.setData(ClipboardData(text: link));
-      _showMessage('Link copied to clipboard: $link');
-    } catch (e) {
-      _showMessage('Failed to copy link');
-    }
+    
+    // Construct web URL - use the same base as current environment
+    final link = 'https://hostelflow.app/enquiry/$_activeHostelId';
+    
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Shareable Form'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: SelectableText(
+                link,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Share this link with prospective residents to collect enquiries',
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: link));
+              _showMessage('Link copied to clipboard');
+              Navigator.pop(ctx);
+            },
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('Copy'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showMessage(String msg) {
@@ -127,7 +184,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
   }
 
   Future<void> _addWalkInEnquiry() async {
-    if (widget.selectedHostelId == null || widget.selectedHostelId!.isEmpty) {
+    if (_activeHostelId == null || _activeHostelId!.isEmpty) {
       _showMessage('Please select a specific hostel');
       return;
     }
@@ -138,6 +195,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
     final budgetCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
     String sharing = '2';
+    String source = 'walk_in';
 
     final ok = await showDialog<bool>(
       context: context,
@@ -148,6 +206,14 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Basic Information',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(
@@ -176,6 +242,14 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
                     isDense: true,
                   ),
                 ),
+                const SizedBox(height: 14),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Preferences',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: sharing,
@@ -202,12 +276,36 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
                     isDense: true,
                   ),
                 ),
+                const SizedBox(height: 14),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Additional Details',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: source,
+                  decoration: const InputDecoration(
+                    labelText: 'Source',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'walk_in', child: Text('Walk-in')),
+                    DropdownMenuItem(value: 'referral', child: Text('Referral')),
+                    DropdownMenuItem(value: 'online', child: Text('Online')),
+                    DropdownMenuItem(value: 'other', child: Text('Other')),
+                  ],
+                  onChanged: (v) => setLocal(() => source = v ?? 'walk_in'),
+                ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: notesCtrl,
                   maxLines: 3,
                   decoration: const InputDecoration(
-                    labelText: 'Message/Move-in Date',
+                    labelText: 'Notes / Move-in Date',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -240,13 +338,18 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
       return;
     }
 
+    if (phone.length < 10) {
+      _showMessage('Phone number must be at least 10 digits');
+      return;
+    }
+
     try {
       await ApiClient.post('/enquiries', {
-        'hostelId': widget.selectedHostelId,
+        'hostelId': _activeHostelId,
         'name': name,
         'phone': phone,
         'email': email.isNotEmpty ? email : null,
-        'source': 'walk_in',
+        'source': source,
         'preferredSharing': int.tryParse(sharing),
         'budgetRupees': budgetCtrl.text.trim().isNotEmpty
             ? int.tryParse(budgetCtrl.text.trim())
@@ -410,7 +513,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
   }
 
   Future<void> _checkInFromEnquiry(Map<String, dynamic> enquiry) async {
-    if (widget.selectedHostelId == null || widget.selectedHostelId!.isEmpty) {
+    if (_activeHostelId == null || _activeHostelId!.isEmpty) {
       _showMessage('Please select a specific hostel');
       return;
     }
@@ -648,7 +751,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
 
     try {
       await ApiClient.post('/residents/check-in', {
-        'hostelId': widget.selectedHostelId,
+        'hostelId': _activeHostelId,
         'bedId': selectedBedId,
         'name': name,
         'phone': phone,
@@ -836,6 +939,42 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
     return '₹${rupees.toStringAsFixed(0)}';
   }
 
+  String _formatDate(dynamic dateVal) {
+    if (dateVal == null) return '—';
+    try {
+      final dateStr = dateVal.toString();
+      if (dateStr.isEmpty) return '—';
+      final date = DateTime.parse(dateStr);
+      return '${date.day}/${date.month}/${date.year}';
+    } catch (e) {
+      return dateVal.toString();
+    }
+  }
+
+  String _formatDateTime(dynamic dateVal) {
+    if (dateVal == null) return '—';
+    try {
+      final dateStr = dateVal.toString();
+      if (dateStr.isEmpty) return '—';
+      final date = DateTime.parse(dateStr);
+      final hour = date.hour.toString().padLeft(2, '0');
+      final min = date.minute.toString().padLeft(2, '0');
+      return '${date.day}/${date.month}/${date.year} $hour:$min';
+    } catch (e) {
+      return dateVal.toString();
+    }
+  }
+
+  bool _isHoldExpired(dynamic holdExpiresAt) {
+    if (holdExpiresAt == null) return false;
+    try {
+      final expiry = DateTime.parse(holdExpiresAt.toString());
+      return DateTime.now().isAfter(expiry);
+    } catch (e) {
+      return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -852,6 +991,31 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
       ),
       body: Column(
         children: [
+          if (_hostels.length > 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: DropdownButtonFormField<String?>(
+                value: _activeHostelId,
+                decoration: const InputDecoration(
+                  labelText: 'Select Hostel',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                ),
+                items: [
+                  ..._hostels.map(
+                    (h) => DropdownMenuItem<String?>(
+                      value: h['_id']?.toString(),
+                      child: Text((h['name'] ?? 'Unknown').toString()),
+                    ),
+                  ),
+                ],
+                onChanged: (v) {
+                  setState(() => _activeHostelId = v);
+                  _load();
+                },
+              ),
+            ),
           if (_message.isNotEmpty)
             Padding(
               padding: const EdgeInsets.all(8),
@@ -1142,13 +1306,24 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
               final status = enquiry['status']?.toString() ?? 'new';
               final name = enquiry['name']?.toString() ?? 'Unknown';
               final phone = enquiry['phone']?.toString() ?? '—';
-              final source = enquiry['source']?.toString() ?? '—';
+              final source = enquiry['source']?.toString().replaceAll('_', ' ') ?? '—';
               final sharing = enquiry['preferredSharing']?.toString() ?? '—';
-              final reservedBed = enquiry['reservedBedId'] is Map
-                  ? enquiry['reservedBedId']['label']?.toString()
-                  : null;
-              final holdExpiry = enquiry['holdExpiresAt']?.toString() ?? '';
-              final notes = enquiry['notes']?.toString() ?? '—';
+              
+              // Get complete room and bed details
+              String roomBedDetails = '';
+              if (enquiry['reservedBedId'] is Map) {
+                final bedMap = enquiry['reservedBedId'] as Map;
+                final bedLabel = bedMap['label']?.toString() ?? 'N/A';
+                final roomNum = bedMap['roomNumber']?.toString() ?? 'N/A';
+                roomBedDetails = 'Room $roomNum - Bed $bedLabel';
+              }
+              
+              final holdExpiry = enquiry['holdExpiresAt'];
+              final isExpired = _isHoldExpired(holdExpiry);
+              final holdExpiryFormatted = _formatDateTime(holdExpiry);
+              
+              final notes = enquiry['notes']?.toString() ?? '';
+              final isConverted = status == 'converted';
 
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
@@ -1187,7 +1362,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
                               vertical: 4,
                             ),
                             decoration: BoxDecoration(
-                              color: status == 'converted'
+                              color: isConverted
                                   ? Colors.green.shade100
                                   : status == 'booked' || status == 'offered'
                                   ? Colors.blue.shade100
@@ -1201,7 +1376,7 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: status == 'converted'
+                                color: isConverted
                                     ? Colors.green.shade800
                                     : status == 'booked' || status == 'offered'
                                     ? Colors.blue.shade800
@@ -1221,41 +1396,44 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Source: $source',
+                                  'Source: ${source.toUpperCase()}',
                                   style: const TextStyle(fontSize: 11),
                                 ),
                                 Text(
-                                  'Sharing: $sharing',
+                                  'Sharing: ${sharing}-bed',
                                   style: const TextStyle(fontSize: 11),
                                 ),
                               ],
                             ),
                           ),
-                          if (reservedBed != null)
+                          if (roomBedDetails.isNotEmpty)
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  'Bed: $reservedBed',
+                                  roomBedDetails,
                                   style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w500,
                                     color: Colors.indigo,
                                   ),
                                 ),
-                                if (holdExpiry.isNotEmpty)
+                                if (holdExpiry != null)
                                   Text(
-                                    'Hold: $holdExpiry',
-                                    style: const TextStyle(
+                                    'Expires: $holdExpiryFormatted',
+                                    style: TextStyle(
                                       fontSize: 10,
-                                      color: Colors.orange,
+                                      color: isExpired
+                                          ? Colors.red.shade700
+                                          : Colors.orange.shade700,
+                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
                               ],
                             ),
                         ],
                       ),
-                      if (notes.isNotEmpty && notes != '—')
+                      if (notes.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: Text(
@@ -1268,83 +1446,110 @@ class _ResidentsAndLeadsState extends State<ResidentsAndLeads>
                           ),
                         ),
                       const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          if (_canEdit)
-                            DropdownButton<String>(
-                              value: status,
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'new',
-                                  child: Text('New'),
+                      if (!isConverted)
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            if (_canEdit)
+                              DropdownButton<String>(
+                                value: status,
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'new',
+                                    child: Text('New'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'contacted',
+                                    child: Text('Contacted'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'waitlisted',
+                                    child: Text('Waitlisted'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'offered',
+                                    child: Text('Offered'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'booked',
+                                    child: Text('Booked'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'converted',
+                                    child: Text('Converted'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'lost',
+                                    child: Text('Lost'),
+                                  ),
+                                ],
+                                onChanged: (newStatus) {
+                                  if (newStatus != null) {
+                                    _updateEnquiryStatus(
+                                        enquiry['_id'], newStatus);
+                                  }
+                                },
+                              ),
+                            if (_canEdit &&
+                                ['new', 'contacted', 'waitlisted']
+                                    .contains(status))
+                              OutlinedButton(
+                                onPressed: () =>
+                                    _reserveBedForEnquiry(enquiry),
+                                child: const Text('Reserve Bed'),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
                                 ),
-                                DropdownMenuItem(
-                                  value: 'contacted',
-                                  child: Text('Contacted'),
+                              ),
+                            if (_canEdit &&
+                                roomBedDetails.isNotEmpty &&
+                                ['booked', 'offered'].contains(status) &&
+                                !isExpired)
+                              OutlinedButton(
+                                onPressed: () =>
+                                    _releaseReservation(enquiry),
+                                child: const Text('Release'),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
                                 ),
-                                DropdownMenuItem(
-                                  value: 'waitlisted',
-                                  child: Text('Waitlisted'),
+                              ),
+                            if (_canEdit &&
+                                roomBedDetails.isNotEmpty &&
+                                !isExpired)
+                              FilledButton(
+                                onPressed: () =>
+                                    _checkInFromEnquiry(enquiry),
+                                child: const Text('Check-in'),
+                                style: FilledButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
                                 ),
-                                DropdownMenuItem(
-                                  value: 'offered',
-                                  child: Text('Offered'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'booked',
-                                  child: Text('Booked'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'converted',
-                                  child: Text('Converted'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'lost',
-                                  child: Text('Lost'),
-                                ),
-                              ],
-                              onChanged: (newStatus) {
-                                if (newStatus != null) {
-                                  _updateEnquiryStatus(
-                                      enquiry['_id'], newStatus);
-                                }
-                              },
+                              ),
+                          ],
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
                             ),
-                          if (_canEdit &&
-                              ['new', 'contacted', 'waitlisted']
-                                  .contains(status))
-                            OutlinedButton(
-                              onPressed: () =>
-                                  _reserveBedForEnquiry(enquiry),
-                              child: const Text('Reserve Bed'),
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
+                            decoration: BoxDecoration(
+                              color: Colors.green.shade50,
+                              border: Border.all(color: Colors.green.shade200),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              'Successfully converted to resident',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.green.shade800,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
-                          if (_canEdit &&
-                              reservedBed != null &&
-                              ['booked', 'offered'].contains(status))
-                            OutlinedButton(
-                              onPressed: () =>
-                                  _releaseReservation(enquiry),
-                              child: const Text('Release'),
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                              ),
-                            ),
-                          if (_canEdit && reservedBed != null)
-                            FilledButton(
-                              onPressed: () =>
-                                  _checkInFromEnquiry(enquiry),
-                              child: const Text('Check-in'),
-                              style: FilledButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                              ),
-                            ),
-                        ],
-                      ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'dart:typed_data';
+import 'dart:convert';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -1705,18 +1706,36 @@ class _StaffHomeState extends State<StaffHome> {
             ),
             FilledButton.icon(
               onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: csv));
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Occupancy CSV copied to clipboard.'),
-                    ),
+                Navigator.pop(ctx);
+                try {
+                  // Create CSV and download
+                  final csvContent = csv;
+                  final bytes = utf8.encode(csvContent);
+                  final filename = 'occupancy_${DateTime.now().millisecondsSinceEpoch}.csv';
+                  
+                  // Use Printing.sharePdf equivalent for CSV (save to downloads)
+                  await Printing.sharePdf(
+                    bytes: bytes,
+                    filename: filename,
                   );
+                  
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Occupancy CSV downloaded successfully.'),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Error downloading CSV: $e')),
+                    );
+                  }
                 }
               },
-              icon: const Icon(Icons.copy, size: 16),
-              label: const Text('Copy CSV'),
+              icon: const Icon(Icons.download, size: 16),
+              label: const Text('Download CSV'),
             ),
           ],
         ),
